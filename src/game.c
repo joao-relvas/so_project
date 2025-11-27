@@ -53,11 +53,14 @@ int play_board(board_t * game_board) {
         return QUIT_GAME;
     }
     
-    for (int i = 0; i < game_board->n_ghosts; i++) {
-        ghost_t* ghost = &game_board->ghosts[i];
-        // avoid buffer overflow wrapping around with modulo of n_moves
-        // this ensures that we always access a valid move for the ghost
-        move_ghost(game_board, i, &ghost->moves[ghost->current_move%ghost->n_moves]);
+    // Só move os monstros se o pacman se moveu (resultado válido)
+    if (result == VALID_MOVE) {
+        for (int i = 0; i < game_board->n_ghosts; i++) {
+            ghost_t* ghost = &game_board->ghosts[i];
+            // avoid buffer overflow wrapping around with modulo of n_moves
+            // this ensures that we always access a valid move for the ghost
+            move_ghost(game_board, i, &ghost->moves[ghost->current_move%ghost->n_moves]);
+        }
     }
 
     if (!game_board->pacmans[0].alive) {
@@ -70,8 +73,15 @@ int play_board(board_t * game_board) {
 int main(int argc, char** argv) {
     if (argc != 2) {
         printf("Usage: %s <level_directory>\n", argv[0]);
-        // TODO receive inputs
+        printf("Example: %s data/lvl1\n", argv[0]);
+        return 1;
     }
+
+    char* level_dir = argv[1];
+    char lvl_path[512];
+    
+    // Procura o ficheiro .lvl na pasta indicada (assume formato X.lvl)
+    snprintf(lvl_path, sizeof(lvl_path), "%s/1.lvl", level_dir);
 
     // Random seed for any random movements
     srand((unsigned int)time(NULL));
@@ -82,35 +92,45 @@ int main(int argc, char** argv) {
     
     int accumulated_points = 0;
     bool end_game = false;
-    board_t game_board;
 
     while (!end_game) {
-        load_level(&game_board, accumulated_points);
-        draw_board(&game_board, DRAW_MENU);
+        // Carrega o nível do ficheiro .lvl (que contém os paths para .p e .m)
+        board_t* game_board = load_level_from_file(lvl_path, accumulated_points);
+        
+        if (!game_board) {
+            terminal_cleanup();
+            close_debug_file();
+            printf("Error: Failed to load level from %s\n", lvl_path);
+            return 1;
+        }
+        
+        print_board(game_board); // debug do board carregado
+        draw_board(game_board, DRAW_MENU);
         refresh_screen();
 
         while(true) {
-            int result = play_board(&game_board); 
+            int result = play_board(game_board); 
 
             if(result == NEXT_LEVEL) {
-                screen_refresh(&game_board, DRAW_WIN);
-                sleep_ms(game_board.tempo);
+                screen_refresh(game_board, DRAW_WIN);
+                sleep_ms(game_board->tempo);
                 break;
             }
 
             if(result == QUIT_GAME) {
-                screen_refresh(&game_board, DRAW_GAME_OVER); 
-                sleep_ms(game_board.tempo);
+                screen_refresh(game_board, DRAW_GAME_OVER); 
+                sleep_ms(game_board->tempo);
                 end_game = true;
                 break;
             }
     
-            screen_refresh(&game_board, DRAW_MENU); 
+            screen_refresh(game_board, DRAW_MENU); 
 
-            accumulated_points = game_board.pacmans[0].points;      
+            accumulated_points = game_board->pacmans[0].points;      
         }
-        print_board(&game_board);
-        unload_level(&game_board);
+        print_board(game_board);
+        unload_level(game_board);
+        free(game_board);
     }    
 
     terminal_cleanup();

@@ -59,6 +59,7 @@ typedef struct {
     int tempo;              // Duration of each play
 } board_t;
 
+
 /*Makes the current thread sleep for 'int milliseconds' miliseconds*/
 void sleep_ms(int milliseconds);
 
@@ -79,6 +80,18 @@ int load_ghost(board_t* board);
 
 /*Loads a level into board*/
 int load_level(board_t* board, int accumulated_points);
+
+/*Loads a level from a .lvl file and returns a new board*/
+board_t* load_level_from_file(char* lvl_path, int accumulated_points);
+
+/*Parses a .lvl file and returns a new board*/
+board_t* parse_lvl(char* path);
+
+/*Parses a pacman from .p file*/
+int parse_pacman(pacman_t* pac, char* path, int accumulated_points);
+
+/*Parses a ghost from .m file*/
+int parse_ghost(ghost_t* ghost, char* path);
 
 /*Unloads levels loaded by load_level*/
 void unload_level(board_t * board);
