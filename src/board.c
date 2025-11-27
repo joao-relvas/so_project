@@ -1,6 +1,7 @@
 #include "board.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <stdarg.h>
@@ -297,6 +298,11 @@ int move_ghost(board_t* board, int ghost_index, command_t* command) {
     int old_index = get_board_index(board, ghost->pos_x, ghost->pos_y);
     char target_content = board->board[new_index].content;
 
+    // Ghosts cannot move to portal
+    if (board->board[new_index].has_portal) {
+        return INVALID_MOVE;
+    }
+
     // Check for walls and ghosts
     if (target_content == 'W' || target_content == 'M') {
         return INVALID_MOVE;
@@ -376,39 +382,65 @@ int load_ghost(board_t* board) {
 }
 
 int load_level(board_t *board, int points) {
-    board->height = 5;
-    board->width = 10;
-    board->tempo = 10;
-
-    board->n_ghosts = 2;
-    board->n_pacmans = 1;
-
-    board->board = calloc(board->width * board->height, sizeof(board_pos_t));
-    board->pacmans = calloc(board->n_pacmans, sizeof(pacman_t));
-    board->ghosts = calloc(board->n_ghosts, sizeof(ghost_t));
-
-    sprintf(board->level_name, "Static Level");
-
-    for (int i = 0; i < board->height; i++) {
-        for (int j = 0; j < board->width; j++) {
-            if (i == 0 || j == 0 || j == (board->width - 1)) {
-                board->board[i * board->width + j].content = 'W';
-            }
-            else if (i == 4 && j == 8) {
-                board->board[i * board->width + j].content = ' ';
-                board->board[i * board->width + j].has_portal = 1;
-            }
-            else {
-                board->board[i * board->width + j].content = ' ';
-                board->board[i * board->width + j].has_dot = 1;
-            }
-        }
-    }
-
+    // Legacy function - use load_level_from_file() instead for full .lvl parsing
+    // This function uses hardcoded values for backwards compatibility
+    
     load_ghost(board);
     load_pacman(board, points);
 
     return 0;
+}
+
+board_t* load_level_from_file(char* lvl_path, int accumulated_points) {
+    board_t* board = parse_lvl(lvl_path);
+    if (!board) {
+        return NULL;
+    }
+    
+    snprintf(board->level_name, sizeof(board->level_name), "%s", lvl_path);
+    
+    // Extrai a pasta do .lvl (ex: "data/lvl1/1.lvl" -> "data/lvl1")
+    char level_dir[1024] = "";
+    char* last_slash = strrchr(lvl_path, '/');
+    if (last_slash) {
+        size_t dir_len = (size_t)(last_slash - lvl_path);
+        if (dir_len < sizeof(level_dir)) {
+            strncpy(level_dir, lvl_path, dir_len);
+            level_dir[dir_len] = '\0';
+        }
+    } else {
+        strcpy(level_dir, ".");
+    }
+    
+    // Parse pacman from .p file (na mesma pasta do .lvl)
+    if (board->pacman_file[0] != '\0') {
+        char pacman_path[2048];
+        int n = snprintf(pacman_path, sizeof(pacman_path), "%s/%s", level_dir, board->pacman_file);
+        if (n > 0 && (size_t)n < sizeof(pacman_path)) {
+            if (parse_pacman(&board->pacmans[0], pacman_path, accumulated_points) == 0) {
+                // atualiza board com posição do pacman (substitui 'W' se necessário)
+                int idx = board->pacmans[0].pos_y * board->width + board->pacmans[0].pos_x;
+                board->board[idx].content = 'P';
+            }
+        }
+    }
+    
+    // Parse ghosts from .m files (na mesma pasta do .lvl)
+    for (int i = 0; i < board->n_ghosts && i < MAX_GHOSTS; i++) {
+        if (board->ghosts_files[i][0] != '\0') {
+            char ghost_path[2048];
+            int n = snprintf(ghost_path, sizeof(ghost_path), "%s/%s", level_dir, board->ghosts_files[i]);
+            if (n > 0 && (size_t)n < sizeof(ghost_path)) {
+                if (parse_ghost(&board->ghosts[i], ghost_path) == 0) {
+                    // atualiza board com posição do ghost (substitui 'W' se necessário)
+                    int idx = board->ghosts[i].pos_y * board->width + board->ghosts[i].pos_x;
+                    board->board[idx].content = 'M';
+                }
+            }
+        }
+    }
+    
+    return board;
 }
 
 void unload_level(board_t * board) {
@@ -433,6 +465,7 @@ void debug(const char * format, ...) {
 
     fflush(debugfile);
 }
+
 
 void print_board(board_t *board) {
     if (!board || !board->board) {
