@@ -397,6 +397,7 @@ board_t* load_level_from_file(char* lvl_path, int accumulated_points) {
         return NULL;
     }
     
+    board->save_has_been_used = 0;
     snprintf(board->level_name, sizeof(board->level_name), "%s", lvl_path);
     
     // Extrai a pasta do .lvl (ex: "data/lvl1/1.lvl" -> "data/lvl1")
@@ -447,6 +448,102 @@ void unload_level(board_t * board) {
     free(board->board);
     free(board->pacmans);
     free(board->ghosts);
+}
+
+int save_game_state(board_t* board, const char* filename) {
+    FILE* file = fopen(filename, "wb");
+    if (!file) {
+        debug("Failed to open save file: %s\n", filename);
+        return -1;
+    }
+    
+    // Write basic board info
+    fwrite(&board->width, sizeof(int), 1, file);
+    fwrite(&board->height, sizeof(int), 1, file);
+    fwrite(&board->tempo, sizeof(int), 1, file);
+    fwrite(&board->save_has_been_used, sizeof(int), 1, file);
+    
+    // Write level name and files
+    fwrite(board->level_name, sizeof(char), 256, file);
+    fwrite(board->pacman_file, sizeof(char), 256, file);
+    
+    // Write board content
+    int board_size = board->width * board->height;
+    fwrite(board->board, sizeof(board_pos_t), board_size, file);
+    
+    // Write pacman info
+    fwrite(&board->n_pacmans, sizeof(int), 1, file);
+    for (int i = 0; i < board->n_pacmans; i++) {
+        fwrite(&board->pacmans[i], sizeof(pacman_t), 1, file);
+    }
+    
+    // Write ghost info
+    fwrite(&board->n_ghosts, sizeof(int), 1, file);
+    for (int i = 0; i < board->n_ghosts; i++) {
+        fwrite(&board->ghosts[i], sizeof(ghost_t), 1, file);
+        fwrite(board->ghosts_files[i], sizeof(char), 256, file);
+    }
+    
+    fclose(file);
+    debug("Game state saved to %s\n", filename);
+    return 0;
+}
+
+board_t* load_game_state(const char* filename) {
+    FILE* file = fopen(filename, "rb");
+    if (!file) {
+        debug("Failed to open save file: %s\n", filename);
+        return NULL;
+    }
+    
+    board_t* board = (board_t*)malloc(sizeof(board_t));
+    if (!board) {
+        fclose(file);
+        return NULL;
+    }
+    
+    // Read basic board info
+    fread(&board->width, sizeof(int), 1, file);
+    fread(&board->height, sizeof(int), 1, file);
+    fread(&board->tempo, sizeof(int), 1, file);
+    fread(&board->save_has_been_used, sizeof(int), 1, file);
+    
+    // Read level name and files
+    fread(board->level_name, sizeof(char), 256, file);
+    fread(board->pacman_file, sizeof(char), 256, file);
+    
+    // Allocate and read board content
+    int board_size = board->width * board->height;
+    board->board = (board_pos_t*)malloc(sizeof(board_pos_t) * board_size);
+    fread(board->board, sizeof(board_pos_t), board_size, file);
+    
+    // Read pacman info
+    fread(&board->n_pacmans, sizeof(int), 1, file);
+    board->pacmans = (pacman_t*)malloc(sizeof(pacman_t) * board->n_pacmans);
+    for (int i = 0; i < board->n_pacmans; i++) {
+        fread(&board->pacmans[i], sizeof(pacman_t), 1, file);
+    }
+    
+    // Read ghost info
+    fread(&board->n_ghosts, sizeof(int), 1, file);
+    board->ghosts = (ghost_t*)malloc(sizeof(ghost_t) * board->n_ghosts);
+    for (int i = 0; i < board->n_ghosts; i++) {
+        fread(&board->ghosts[i], sizeof(ghost_t), 1, file);
+        fread(board->ghosts_files[i], sizeof(char), 256, file);
+    }
+    
+    fclose(file);
+    debug("Game state loaded from %s\n", filename);
+    return board;
+}
+
+int has_saved_game(const char* filename) {
+    FILE* file = fopen(filename, "rb");
+    if (file) {
+        fclose(file);
+        return 1;
+    }
+    return 0;
 }
 
 void open_debug_file(char *filename) {
