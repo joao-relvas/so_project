@@ -1,6 +1,8 @@
 #ifndef BOARD_H
 #define BOARD_H
 
+#include <pthread.h>
+
 #define MAX_MOVES 20
 #define MAX_LEVELS 20
 #define MAX_FILENAME 256
@@ -57,6 +59,10 @@ typedef struct {
     char pacman_file[256];  // file with pacman movements
     char ghosts_files[MAX_GHOSTS][256]; // files with monster movements
     int tempo;              // Duration of each play
+    pthread_mutex_t mutex;  // mutex for thread synchronization
+    int game_over;          // flag to signal game end
+    int next_level;         // flag to signal level completion
+    int save_has_been_used; // flag to track if save has been used (only 1 allowed)
 } board_t;
 
 
@@ -95,6 +101,15 @@ int parse_ghost(ghost_t* ghost, char* path);
 
 /*Unloads levels loaded by load_level*/
 void unload_level(board_t * board);
+
+/*Saves the current game state to a file*/
+int save_game_state(board_t* board, const char* filename);
+
+/*Loads a saved game state from a file*/
+board_t* load_game_state(const char* filename);
+
+/*Checks if a saved game state exists*/
+int has_saved_game(const char* filename);
 
 // DEBUG FILE
 
