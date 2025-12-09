@@ -1,8 +1,6 @@
 #ifndef BOARD_H
 #define BOARD_H
 
-#include <pthread.h>
-
 #define MAX_MOVES 20
 #define MAX_LEVELS 20
 #define MAX_FILENAME 256
@@ -59,12 +57,7 @@ typedef struct {
     char pacman_file[256];  // file with pacman movements
     char ghosts_files[MAX_GHOSTS][256]; // files with monster movements
     int tempo;              // Duration of each play
-    pthread_mutex_t mutex;  // mutex for thread synchronization
-    int game_over;          // flag to signal game end
-    int next_level;         // flag to signal level completion
-    int save_has_been_used; // flag to track if save has been used (only 1 allowed)
 } board_t;
-
 
 /*Makes the current thread sleep for 'int milliseconds' miliseconds*/
 void sleep_ms(int milliseconds);
@@ -87,29 +80,11 @@ int load_ghost(board_t* board);
 /*Loads a level into board*/
 int load_level(board_t* board, int accumulated_points);
 
-/*Loads a level from a .lvl file and returns a new board*/
-board_t* load_level_from_file(char* lvl_path, int accumulated_points);
-
-/*Parses a .lvl file and returns a new board*/
-board_t* parse_lvl(char* path);
-
-/*Parses a pacman from .p file*/
-int parse_pacman(pacman_t* pac, char* path, int accumulated_points);
-
-/*Parses a ghost from .m file*/
-int parse_ghost(ghost_t* ghost, char* path);
+/*Loads a level from file*/
+board_t* load_level_from_file(char* level_path, int accumulated_points);
 
 /*Unloads levels loaded by load_level*/
 void unload_level(board_t * board);
-
-/*Saves the current game state to a file*/
-int save_game_state(board_t* board, const char* filename);
-
-/*Loads a saved game state from a file*/
-board_t* load_game_state(const char* filename);
-
-/*Checks if a saved game state exists*/
-int has_saved_game(const char* filename);
 
 // DEBUG FILE
 

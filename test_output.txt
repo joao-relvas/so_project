@@ -1,0 +1,18 @@
+=== [65698] LEVEL INFO ===
+Dimensions: 8 x 8
+Tempo: 1000
+Pacman file: 1.p
+Monster files (2):
+  - 1.m
+  - 3.m
+
+=== BOARD ===
+WW WWWWW
+W  M   W
+WP    WW
+W      W
+W M    W
+W      W
+W      W
+WWWWWWWW
+==================

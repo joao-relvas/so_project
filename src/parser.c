@@ -46,21 +46,23 @@ char** read_file(char* path) {
             else
                 line[pos++] = buffer[i];
         }
-
-        // se o arquivo não terminar com '\n', adiciona a última linha
-        if (pos > 0) {
-            line[pos] = '\0';
-            if (ensure_capacity(&lines, &lines_cap, lines_count) < 0) {
-                perror("realloc");
-                for (size_t j = 0; j < lines_count; j++) 
-                    free(lines[j]);
-                free(lines);
-                close(fd);
-                return NULL;
-            }
-            lines[lines_count++] = strdup(line);
-        }
     }
+    
+    // se o arquivo não terminar com '\n', adiciona a última linha
+    if (pos > 0) {
+        line[pos] = '\0';
+        if (ensure_capacity(&lines, &lines_cap, lines_count) < 0) {
+            perror("realloc");
+            for (size_t j = 0; j < lines_count; j++) 
+                free(lines[j]);
+            free(lines);
+            close(fd);
+            return NULL;
+        }
+        lines[lines_count++] = strdup(line);
+    }
+    
+    close(fd);
     if (lines) lines[lines_count] = NULL;
     return lines;
 }
@@ -284,19 +286,4 @@ board_t* parse_lvl(char* path) {
     free(lines);
 
     return board;
-}
-
-int parse(char* path) {
-    char *extension = strchr(path, '.');
-    if (extension != NULL && *(extension + 1) != '\0')
-        switch (extension[0]) {
-            case 'l':
-                if (strcmp(extension, "lvl") == 0) {
-                    parse_lvl(path);
-                }
-
-        } 
-        
-
-    return 0;
 }

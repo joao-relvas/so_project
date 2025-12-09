@@ -1,7 +1,6 @@
 #include "board.h"
 #include <stdlib.h>
 #include <stdio.h>
-#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <stdarg.h>
@@ -298,11 +297,6 @@ int move_ghost(board_t* board, int ghost_index, command_t* command) {
     int old_index = get_board_index(board, ghost->pos_x, ghost->pos_y);
     char target_content = board->board[new_index].content;
 
-    // Ghosts cannot move to portal
-    if (board->board[new_index].has_portal) {
-        return INVALID_MOVE;
-    }
-
     // Check for walls and ghosts
     if (target_content == 'W' || target_content == 'M') {
         return INVALID_MOVE;
@@ -382,63 +376,92 @@ int load_ghost(board_t* board) {
 }
 
 int load_level(board_t *board, int points) {
-    // Legacy function - use load_level_from_file() instead for full .lvl parsing
-    // This function uses hardcoded values for backwards compatibility
-    
+    board->height = 5;
+    board->width = 10;
+    board->tempo = 10;
+
+    board->n_ghosts = 2;
+    board->n_pacmans = 1;
+
+    board->board = calloc(board->width * board->height, sizeof(board_pos_t));
+    board->pacmans = calloc(board->n_pacmans, sizeof(pacman_t));
+    board->ghosts = calloc(board->n_ghosts, sizeof(ghost_t));
+
+    sprintf(board->level_name, "Static Level");
+
+    for (int i = 0; i < board->height; i++) {
+        for (int j = 0; j < board->width; j++) {
+            if (i == 0 || j == 0 || j == (board->width - 1)) {
+                board->board[i * board->width + j].content = 'W';
+            }
+            else if (i == 4 && j == 8) {
+                board->board[i * board->width + j].content = ' ';
+                board->board[i * board->width + j].has_portal = 1;
+            }
+            else {
+                board->board[i * board->width + j].content = ' ';
+                board->board[i * board->width + j].has_dot = 1;
+            }
+        }
+    }
+
     load_ghost(board);
     load_pacman(board, points);
 
     return 0;
 }
 
-board_t* load_level_from_file(char* lvl_path, int accumulated_points) {
-    board_t* board = parse_lvl(lvl_path);
+// Declarações das funções do parser
+board_t* parse_lvl(char* path);
+int parse_pacman(pacman_t* pac, char* path, int accumulated_points);
+int parse_ghost(ghost_t* ghost, char* path);
+
+board_t* load_level_from_file(char* level_path, int accumulated_points) {
+    // Parse o arquivo .lvl
+    board_t* board = parse_lvl(level_path);
     if (!board) {
         return NULL;
     }
     
-    board->save_has_been_used = 0;
-    snprintf(board->level_name, sizeof(board->level_name), "%s", lvl_path);
-    
-    // Extrai a pasta do .lvl (ex: "data/lvl1/1.lvl" -> "data/lvl1")
-    char level_dir[1024] = "";
-    char* last_slash = strrchr(lvl_path, '/');
-    if (last_slash) {
-        size_t dir_len = (size_t)(last_slash - lvl_path);
-        if (dir_len < sizeof(level_dir)) {
-            strncpy(level_dir, lvl_path, dir_len);
-            level_dir[dir_len] = '\0';
-        }
-    } else {
-        strcpy(level_dir, ".");
-    }
-    
-    // Parse pacman from .p file (na mesma pasta do .lvl)
+    // Carrega o Pacman se houver arquivo especificado
     if (board->pacman_file[0] != '\0') {
-        char pacman_path[2048];
-        int n = snprintf(pacman_path, sizeof(pacman_path), "%s/%s", level_dir, board->pacman_file);
-        if (n > 0 && (size_t)n < sizeof(pacman_path)) {
-            if (parse_pacman(&board->pacmans[0], pacman_path, accumulated_points) == 0) {
-                // atualiza board com posição do pacman (substitui 'W' se necessário)
-                int idx = board->pacmans[0].pos_y * board->width + board->pacmans[0].pos_x;
-                board->board[idx].content = 'P';
-            }
+        // Adiciona "data/" ao path se necessário
+        char pacman_path[512];
+        if (board->pacman_file[0] == '/') {
+            snprintf(pacman_path, sizeof(pacman_path), "%s", board->pacman_file);
+        } else {
+            snprintf(pacman_path, sizeof(pacman_path), "data/%s", board->pacman_file);
         }
+        
+        if (parse_pacman(&board->pacmans[0], pacman_path, accumulated_points) < 0) {
+            unload_level(board);
+            free(board);
+            return NULL;
+        }
+        
+        // Coloca o Pacman no tabuleiro (pos_x=linha, pos_y=coluna no arquivo, mas internamente x=coluna, y=linha)
+        int pac_idx = board->pacmans[0].pos_x * board->width + board->pacmans[0].pos_y;
+        board->board[pac_idx].content = 'P';
     }
     
-    // Parse ghosts from .m files (na mesma pasta do .lvl)
-    for (int i = 0; i < board->n_ghosts && i < MAX_GHOSTS; i++) {
-        if (board->ghosts_files[i][0] != '\0') {
-            char ghost_path[2048];
-            int n = snprintf(ghost_path, sizeof(ghost_path), "%s/%s", level_dir, board->ghosts_files[i]);
-            if (n > 0 && (size_t)n < sizeof(ghost_path)) {
-                if (parse_ghost(&board->ghosts[i], ghost_path) == 0) {
-                    // atualiza board com posição do ghost (substitui 'W' se necessário)
-                    int idx = board->ghosts[i].pos_y * board->width + board->ghosts[i].pos_x;
-                    board->board[idx].content = 'M';
-                }
-            }
+    // Carrega os ghosts
+    for (int i = 0; i < board->n_ghosts; i++) {
+        char ghost_path[512];
+        if (board->ghosts_files[i][0] == '/') {
+            snprintf(ghost_path, sizeof(ghost_path), "%s", board->ghosts_files[i]);
+        } else {
+            snprintf(ghost_path, sizeof(ghost_path), "data/%s", board->ghosts_files[i]);
         }
+        
+        if (parse_ghost(&board->ghosts[i], ghost_path) < 0) {
+            unload_level(board);
+            free(board);
+            return NULL;
+        }
+        
+        // Coloca o ghost no tabuleiro (pos_x=linha, pos_y=coluna no arquivo, mas internamente x=coluna, y=linha)
+        int ghost_idx = board->ghosts[i].pos_x * board->width + board->ghosts[i].pos_y;
+        board->board[ghost_idx].content = 'M';
     }
     
     return board;
@@ -448,102 +471,6 @@ void unload_level(board_t * board) {
     free(board->board);
     free(board->pacmans);
     free(board->ghosts);
-}
-
-int save_game_state(board_t* board, const char* filename) {
-    FILE* file = fopen(filename, "wb");
-    if (!file) {
-        debug("Failed to open save file: %s\n", filename);
-        return -1;
-    }
-    
-    // Write basic board info
-    fwrite(&board->width, sizeof(int), 1, file);
-    fwrite(&board->height, sizeof(int), 1, file);
-    fwrite(&board->tempo, sizeof(int), 1, file);
-    fwrite(&board->save_has_been_used, sizeof(int), 1, file);
-    
-    // Write level name and files
-    fwrite(board->level_name, sizeof(char), 256, file);
-    fwrite(board->pacman_file, sizeof(char), 256, file);
-    
-    // Write board content
-    int board_size = board->width * board->height;
-    fwrite(board->board, sizeof(board_pos_t), board_size, file);
-    
-    // Write pacman info
-    fwrite(&board->n_pacmans, sizeof(int), 1, file);
-    for (int i = 0; i < board->n_pacmans; i++) {
-        fwrite(&board->pacmans[i], sizeof(pacman_t), 1, file);
-    }
-    
-    // Write ghost info
-    fwrite(&board->n_ghosts, sizeof(int), 1, file);
-    for (int i = 0; i < board->n_ghosts; i++) {
-        fwrite(&board->ghosts[i], sizeof(ghost_t), 1, file);
-        fwrite(board->ghosts_files[i], sizeof(char), 256, file);
-    }
-    
-    fclose(file);
-    debug("Game state saved to %s\n", filename);
-    return 0;
-}
-
-board_t* load_game_state(const char* filename) {
-    FILE* file = fopen(filename, "rb");
-    if (!file) {
-        debug("Failed to open save file: %s\n", filename);
-        return NULL;
-    }
-    
-    board_t* board = (board_t*)malloc(sizeof(board_t));
-    if (!board) {
-        fclose(file);
-        return NULL;
-    }
-    
-    // Read basic board info
-    fread(&board->width, sizeof(int), 1, file);
-    fread(&board->height, sizeof(int), 1, file);
-    fread(&board->tempo, sizeof(int), 1, file);
-    fread(&board->save_has_been_used, sizeof(int), 1, file);
-    
-    // Read level name and files
-    fread(board->level_name, sizeof(char), 256, file);
-    fread(board->pacman_file, sizeof(char), 256, file);
-    
-    // Allocate and read board content
-    int board_size = board->width * board->height;
-    board->board = (board_pos_t*)malloc(sizeof(board_pos_t) * board_size);
-    fread(board->board, sizeof(board_pos_t), board_size, file);
-    
-    // Read pacman info
-    fread(&board->n_pacmans, sizeof(int), 1, file);
-    board->pacmans = (pacman_t*)malloc(sizeof(pacman_t) * board->n_pacmans);
-    for (int i = 0; i < board->n_pacmans; i++) {
-        fread(&board->pacmans[i], sizeof(pacman_t), 1, file);
-    }
-    
-    // Read ghost info
-    fread(&board->n_ghosts, sizeof(int), 1, file);
-    board->ghosts = (ghost_t*)malloc(sizeof(ghost_t) * board->n_ghosts);
-    for (int i = 0; i < board->n_ghosts; i++) {
-        fread(&board->ghosts[i], sizeof(ghost_t), 1, file);
-        fread(board->ghosts_files[i], sizeof(char), 256, file);
-    }
-    
-    fclose(file);
-    debug("Game state loaded from %s\n", filename);
-    return board;
-}
-
-int has_saved_game(const char* filename) {
-    FILE* file = fopen(filename, "rb");
-    if (file) {
-        fclose(file);
-        return 1;
-    }
-    return 0;
 }
 
 void open_debug_file(char *filename) {
@@ -562,7 +489,6 @@ void debug(const char * format, ...) {
 
     fflush(debugfile);
 }
-
 
 void print_board(board_t *board) {
     if (!board || !board->board) {
