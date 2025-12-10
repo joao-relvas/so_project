@@ -1,89 +1,40 @@
-KEY D
-REFRESH
-KEY D
-REFRESH
-KEY D
-REFRESH
-KEY D
-REFRESH
-KEY D
-REFRESH
-KEY D
-REFRESH
-KEY G
-Quicksave criado! Continuando no processo filho 69830
-REFRESH
-KEY S
-REFRESH
-KEY A
-REFRESH
-KEY A
-REFRESH
-KEY A
-Killing 0 pacman
-
-REFRESH
-=== [69830] LEVEL INFO ===
-Dimensions: 5 x 10
-Tempo: 10
-Pacman file: 
+=== [107399] LEVEL INFO ===
+Dimensions: 8 x 8
+Tempo: 100
+Pacman file: 1.p
 Monster files (2):
-  - 
-  - 
+  - 1.m
+  - 3.m
+
+=== BOARD ===
+WW WWWWW
+W    M W
+W     WW
+W     PW
+W   M  W
+W      W
+W      W
+WWWWWWWW
+==================
+=== [107399] LEVEL INFO ===
+Dimensions: 10 x 10
+Tempo: 100
+Pacman file: 2.p
+Monster files (2):
+  - 2.m
+  - 3.m
 
 === BOARD ===
 WWWWWWWWWW
 W        W
-W   M    W
-W      M W
+WMWWW W  W
+W W  MW  W
+W   W W  W
+W W W WW W
+W   W   PW
+W WWWWWWWW
 W        W
+WWWWWWWWWW
 ==================
-Filho terminou, voltando ao quicksave no processo pai 69774
-REFRESH
-KEY S
-REFRESH
-KEY A
-REFRESH
-KEY D
-REFRESH
-KEY D
-REFRESH
-KEY W
-REFRESH
-KEY A
-REFRESH
-KEY S
-REFRESH
-KEY S
-REFRESH
-KEY A
-REFRESH
-KEY S
-REFRESH
-KEY A
-REFRESH
-KEY W
-REFRESH
-KEY W
-REFRESH
-KEY W
-REFRESH
-KEY D
 Killing 0 pacman
 
-REFRESH
-=== [69774] LEVEL INFO ===
-Dimensions: 5 x 10
-Tempo: 10
-Pacman file: 
-Monster files (2):
-  - 
-  - 
-
-=== BOARD ===
-WWWWWWWWWW
-W     M  W
-W        W
-W    M   W
-W        W
-==================
