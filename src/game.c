@@ -4,6 +4,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <pthread.h>
 
 #define CONTINUE_PLAY 0
 #define NEXT_LEVEL 1
@@ -21,7 +22,8 @@ void screen_refresh(board_t * game_board, int mode) {
 int play_board(board_t * game_board) {
     pacman_t* pacman = &game_board->pacmans[0];
     command_t* play;
-    if (pacman->n_moves == 0) { // if is user input
+    
+    if (pacman->n_moves == 0) {
         command_t c; 
         c.command = get_input();
 
@@ -30,11 +32,8 @@ int play_board(board_t * game_board) {
 
         c.turns = 1;
         play = &c;
-    }
-    else { // else if the moves are pre-defined in the file
-        // avoid buffer overflow wrapping around with modulo of n_moves
-        // this ensures that we always access a valid move for the pacman
-        play = &pacman->moves[pacman->current_move%pacman->n_moves];
+    } else {
+        play = &pacman->moves[pacman->current_move % pacman->n_moves];
     }
 
     debug("KEY %c\n", play->command);
@@ -49,7 +48,6 @@ int play_board(board_t * game_board) {
 
     int result = move_pacman(game_board, 0, play);
     if (result == REACHED_PORTAL) {
-        // Next level
         return NEXT_LEVEL;
     }
 
@@ -57,11 +55,10 @@ int play_board(board_t * game_board) {
         return QUIT_GAME;
     }
     
+    // Move os ghosts
     for (int i = 0; i < game_board->n_ghosts; i++) {
         ghost_t* ghost = &game_board->ghosts[i];
-        // avoid buffer overflow wrapping around with modulo of n_moves
-        // this ensures that we always access a valid move for the ghost
-        move_ghost(game_board, i, &ghost->moves[ghost->current_move%ghost->n_moves]);
+        move_ghost(game_board, i, &ghost->moves[ghost->current_move % ghost->n_moves]);
     }
 
     if (!game_board->pacmans[0].alive) {
