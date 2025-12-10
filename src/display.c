@@ -17,8 +17,8 @@ int terminal_init() {
     // Enable special keys (arrow keys, function keys, etc.)
     keypad(stdscr, TRUE);
 
-    // Make getch() non-blocking (return ERR if no input)
-    // nodelay(stdscr, TRUE); // Uncomment if non-blocking input is desired
+    // Make getch() non-blocking (return ERR if no input) - necessário para threads
+    nodelay(stdscr, TRUE);
 
     // Hide the cursor
     curs_set(0);

@@ -140,8 +140,9 @@ static int move_ghost_charged_direction(board_t* board, ghost_t* ghost, char dir
             if (y == 0) return INVALID_MOVE;
             *new_y = 0; // In case there is no colision
             for (int i = y - 1; i >= 0; i--) {
-                char target_content = board->board[get_board_index(board, x, i)].content;
-                if (target_content == 'W' || target_content == 'M') {
+                int idx = get_board_index(board, x, i);
+                char target_content = board->board[idx].content;
+                if (target_content == 'W' || target_content == 'M' || board->board[idx].has_portal) {
                     *new_y = i + 1; // stop before colision
                     return VALID_MOVE;
                 }
@@ -156,8 +157,9 @@ static int move_ghost_charged_direction(board_t* board, ghost_t* ghost, char dir
             if (y == board->height - 1) return INVALID_MOVE;
             *new_y = board->height - 1; // In case there is no colision
             for (int i = y + 1; i < board->height; i++) {
-                char target_content = board->board[get_board_index(board, x, i)].content;
-                if (target_content == 'W' || target_content == 'M') {
+                int idx = get_board_index(board, x, i);
+                char target_content = board->board[idx].content;
+                if (target_content == 'W' || target_content == 'M' || board->board[idx].has_portal) {
                     *new_y = i - 1; // stop before colision
                     return VALID_MOVE;
                 }
@@ -172,8 +174,9 @@ static int move_ghost_charged_direction(board_t* board, ghost_t* ghost, char dir
             if (x == 0) return INVALID_MOVE;
             *new_x = 0; // In case there is no colision
             for (int j = x - 1; j >= 0; j--) {
-                char target_content = board->board[get_board_index(board, j, y)].content;
-                if (target_content == 'W' || target_content == 'M') {
+                int idx = get_board_index(board, j, y);
+                char target_content = board->board[idx].content;
+                if (target_content == 'W' || target_content == 'M' || board->board[idx].has_portal) {
                     *new_x = j + 1; // stop before colision
                     return VALID_MOVE;
                 }
@@ -188,8 +191,9 @@ static int move_ghost_charged_direction(board_t* board, ghost_t* ghost, char dir
             if (x == board->width - 1) return INVALID_MOVE;
             *new_x = board->width - 1; // In case there is no colision
             for (int j = x + 1; j < board->width; j++) {
-                char target_content = board->board[get_board_index(board, j, y)].content;
-                if (target_content == 'W' || target_content == 'M') {
+                int idx = get_board_index(board, j, y);
+                char target_content = board->board[idx].content;
+                if (target_content == 'W' || target_content == 'M' || board->board[idx].has_portal) {
                     *new_x = j - 1; // stop before colision
                     return VALID_MOVE;
                 }
@@ -297,8 +301,8 @@ int move_ghost(board_t* board, int ghost_index, command_t* command) {
     int old_index = get_board_index(board, ghost->pos_x, ghost->pos_y);
     char target_content = board->board[new_index].content;
 
-    // Check for walls and ghosts
-    if (target_content == 'W' || target_content == 'M') {
+    // Check for walls, ghosts, and portals
+    if (target_content == 'W' || target_content == 'M' || board->board[new_index].has_portal) {
         return INVALID_MOVE;
     }
 
@@ -378,7 +382,7 @@ int load_ghost(board_t* board) {
 int load_level(board_t *board, int points) {
     board->height = 5;
     board->width = 10;
-    board->tempo = 10;
+    board->tempo = 100; // 100ms para melhor resposta com threads
 
     board->n_ghosts = 2;
     board->n_pacmans = 1;
@@ -439,8 +443,14 @@ board_t* load_level_from_file(char* level_path, int accumulated_points) {
             return NULL;
         }
         
-        // Coloca o Pacman no tabuleiro (pos_x=linha, pos_y=coluna no arquivo, mas internamente x=coluna, y=linha)
-        int pac_idx = board->pacmans[0].pos_x * board->width + board->pacmans[0].pos_y;
+        // Parser retorna pos_x=linha, pos_y=coluna, mas board usa pos_x=coluna(X), pos_y=linha(Y)
+        // Então invertemos aqui
+        int linha = board->pacmans[0].pos_x;
+        int coluna = board->pacmans[0].pos_y;
+        board->pacmans[0].pos_x = coluna;  // X = coluna
+        board->pacmans[0].pos_y = linha;   // Y = linha
+        
+        int pac_idx = linha * board->width + coluna;
         board->board[pac_idx].content = 'P';
     }
     
@@ -459,8 +469,14 @@ board_t* load_level_from_file(char* level_path, int accumulated_points) {
             return NULL;
         }
         
-        // Coloca o ghost no tabuleiro (pos_x=linha, pos_y=coluna no arquivo, mas internamente x=coluna, y=linha)
-        int ghost_idx = board->ghosts[i].pos_x * board->width + board->ghosts[i].pos_y;
+        // Parser retorna pos_x=linha, pos_y=coluna, mas board usa pos_x=coluna(X), pos_y=linha(Y)
+        // Então invertemos aqui
+        int linha = board->ghosts[i].pos_x;
+        int coluna = board->ghosts[i].pos_y;
+        board->ghosts[i].pos_x = coluna;  // X = coluna
+        board->ghosts[i].pos_y = linha;   // Y = linha
+        
+        int ghost_idx = linha * board->width + coluna;
         board->board[ghost_idx].content = 'M';
     }
     

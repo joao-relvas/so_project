@@ -5,6 +5,9 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
 
 #define CONTINUE_PLAY 0
 #define NEXT_LEVEL 1
@@ -19,53 +22,127 @@ void screen_refresh(board_t * game_board, int mode) {
         sleep_ms(game_board->tempo);       
 }
 
-int play_board(board_t * game_board) {
-    pacman_t* pacman = &game_board->pacmans[0];
-    command_t* play;
+// Thread do Pacman - processa entrada do usuário
+void* thread_pacman(void* arg) {
+    board_t* game_board = (board_t*)arg;
     
-    if (pacman->n_moves == 0) {
-        command_t c; 
-        c.command = get_input();
-
-        if(c.command == '\0')
-            return CONTINUE_PLAY;
-
-        c.turns = 1;
-        play = &c;
-    } else {
-        play = &pacman->moves[pacman->current_move % pacman->n_moves];
-    }
-
-    debug("KEY %c\n", play->command);
-
-    if (play->command == 'Q') {
-        return QUIT_GAME;
+    while (game_board->game_running) {
+        pacman_t* pacman = &game_board->pacmans[0];
+        command_t* play;
+        
+        if (pacman->n_moves == 0) { // user input
+            command_t c;
+            c.command = get_input();
+            
+            if (c.command == '\0') {
+                sleep_ms(50); // pequeno delay para não sobrecarregar CPU
+                continue;
+            }
+            
+            c.turns = 1;
+            play = &c;
+            
+            // Comandos especiais
+            if (play->command == 'Q') {
+                pthread_mutex_lock(&game_board->board_mutex);
+                game_board->game_over = 1;
+                game_board->game_running = 0;
+                pthread_mutex_unlock(&game_board->board_mutex);
+                break;
+            }
+            
+            if (play->command == 'G') {
+                // Quicksave - implementar se necessário
+                continue;
+            }
+            
+            // Move pacman com proteção de mutex
+            pthread_mutex_lock(&game_board->board_mutex);
+            int result = move_pacman(game_board, 0, play);
+            
+            if (result == REACHED_PORTAL) {
+                game_board->next_level = 1;
+                game_board->game_running = 0;
+            } else if (result == DEAD_PACMAN) {
+                game_board->game_over = 1;
+                game_board->game_running = 0;
+            }
+            pthread_mutex_unlock(&game_board->board_mutex);
+        } else {
+            // movimentos pré-definidos
+            pthread_mutex_lock(&game_board->board_mutex);
+            play = &pacman->moves[pacman->current_move % pacman->n_moves];
+            int result = move_pacman(game_board, 0, play);
+            
+            if (result == REACHED_PORTAL) {
+                game_board->next_level = 1;
+                game_board->game_running = 0;
+            } else if (result == DEAD_PACMAN) {
+                game_board->game_over = 1;
+                game_board->game_running = 0;
+            }
+            pthread_mutex_unlock(&game_board->board_mutex);
+            
+            sleep_ms(game_board->tempo);
+        }
     }
     
-    if (play->command == 'G') {
-        return QUICKSAVE;
-    }
+    return NULL;
+}
 
-    int result = move_pacman(game_board, 0, play);
-    if (result == REACHED_PORTAL) {
-        return NEXT_LEVEL;
-    }
-
-    if(result == DEAD_PACMAN) {
-        return QUIT_GAME;
+// Thread dos Fantasmas
+void* thread_ghosts(void* arg) {
+    board_t* game_board = (board_t*)arg;
+    
+    while (game_board->game_running) {
+        pthread_mutex_lock(&game_board->board_mutex);
+        
+        for (int i = 0; i < game_board->n_ghosts; i++) {
+            ghost_t* ghost = &game_board->ghosts[i];
+            move_ghost(game_board, i, &ghost->moves[ghost->current_move % ghost->n_moves]);
+        }
+        
+        // Verifica se pacman ainda está vivo
+        if (!game_board->pacmans[0].alive) {
+            game_board->game_over = 1;
+            game_board->game_running = 0;
+        }
+        
+        pthread_mutex_unlock(&game_board->board_mutex);
+        
+        sleep_ms(game_board->tempo);
     }
     
-    // Move os ghosts
-    for (int i = 0; i < game_board->n_ghosts; i++) {
-        ghost_t* ghost = &game_board->ghosts[i];
-        move_ghost(game_board, i, &ghost->moves[ghost->current_move % ghost->n_moves]);
+    return NULL;
+}
+
+// Thread do Display - atualiza a tela periodicamente
+void* thread_display(void* arg) {
+    board_t* game_board = (board_t*)arg;
+    
+    while (game_board->game_running) {
+        pthread_mutex_lock(&game_board->board_mutex);
+        draw_board(game_board, DRAW_MENU);
+        refresh_screen();
+        pthread_mutex_unlock(&game_board->board_mutex);
+        
+        sleep_ms(game_board->tempo > 0 ? game_board->tempo : 100);
     }
+    
+    return NULL;
+}
 
-    if (!game_board->pacmans[0].alive) {
-        return QUIT_GAME;
-    }      
+// Função auxiliar para inicializar flags do board
+void init_board_threading(board_t* game_board) {
+    pthread_mutex_init(&game_board->board_mutex, NULL);
+    game_board->game_running = 1;
+    game_board->next_level = 0;
+    game_board->game_over = 0;
+}
 
-    return CONTINUE_PLAY;  
+// Função auxiliar para destruir mutex
+void cleanup_board_threading(board_t* game_board) {
+    pthread_mutex_destroy(&game_board->board_mutex);
 }
 
 int main(int argc, char** argv) {
@@ -83,61 +160,72 @@ int main(int argc, char** argv) {
     
     int accumulated_points = 0;
     bool end_game = false;
-    board_t game_board;
+    int current_level = 1;  // Começa no nível 1
+    const int max_levels = 5;  // Total de níveis disponíveis
+    board_t* game_board = NULL;
 
-    while (!end_game) {
-        load_level(&game_board, accumulated_points);
-        draw_board(&game_board, DRAW_MENU);
+    while (!end_game && current_level <= max_levels) {
+        // Carrega o nível do arquivo
+        char level_path[256];
+        snprintf(level_path, sizeof(level_path), "data/%d.lvl", current_level);
+        
+        game_board = load_level_from_file(level_path, accumulated_points);
+        if (!game_board) {
+            debug("Erro ao carregar nível %d\n", current_level);
+            break;
+        }
+        
+        init_board_threading(game_board);
+        
+        // Desenha tela inicial
+        draw_board(game_board, DRAW_MENU);
         refresh_screen();
 
-        while(true) {
-            int result = play_board(&game_board); 
-
-            if(result == NEXT_LEVEL) {
-                screen_refresh(&game_board, DRAW_WIN);
-                sleep_ms(game_board.tempo);
-                break;
-            }
-
-            if(result == QUIT_GAME) {
-                screen_refresh(&game_board, DRAW_GAME_OVER); 
-                sleep_ms(game_board.tempo);
-                end_game = true;
-                break;
-            }
+        // Cria as threads
+        pthread_t tid_pacman, tid_ghosts, tid_display;
+        
+        pthread_create(&tid_pacman, NULL, thread_pacman, game_board);
+        pthread_create(&tid_ghosts, NULL, thread_ghosts, game_board);
+        pthread_create(&tid_display, NULL, thread_display, game_board);
+        
+        // Aguarda todas as threads terminarem
+        pthread_join(tid_pacman, NULL);
+        pthread_join(tid_ghosts, NULL);
+        pthread_join(tid_display, NULL);
+        
+        // Verifica resultado
+        if (game_board->next_level) {
+            draw_board(game_board, DRAW_WIN);
+            refresh_screen();
+            sleep_ms(1000);  // Pausa para mostrar vitória
+            accumulated_points = game_board->pacmans[0].points;
+            current_level++;  // Avança para o próximo nível
             
-            if(result == QUICKSAVE) {
-                // Cria um fork - o pai guarda o estado atual (quicksave)
-                pid_t pid = fork();
-                
-                if (pid < 0) {
-                    // Erro no fork
-                    debug("Erro ao criar quicksave\n");
-                } else if (pid == 0) {
-                    // FILHO: continua jogando
-                    debug("Quicksave criado! Continuando no processo filho %d\n", getpid());
-                    screen_refresh(&game_board, DRAW_MENU);
-                    continue;
-                } else {
-                    // PAI: espera o filho terminar
-                    int status;
-                    waitpid(pid, &status, 0);
-                    debug("Filho terminou, voltando ao quicksave no processo pai %d\n", getpid());
-                    // Reinicializa o terminal após o filho terminar
-                    terminal_cleanup();
-                    terminal_init();
-                    // Retorna ao estado do quicksave (que já está salvo nas variáveis do pai)
-                    screen_refresh(&game_board, DRAW_MENU);
-                    continue;
-                }
+            // Verifica se completou todos os níveis
+            if (current_level > max_levels) {
+                clear();
+                attron(COLOR_PAIR(5) | A_BOLD);
+                mvprintw(10, 10, "=================================");
+                mvprintw(11, 10, "   PARABENS! VOCE VENCEU!      ");
+                mvprintw(12, 10, "   Completou todos os niveis!   ");
+                mvprintw(13, 10, "   Pontos totais: %d           ", accumulated_points);
+                mvprintw(14, 10, "=================================");
+                attroff(COLOR_PAIR(5) | A_BOLD);
+                refresh_screen();
+                sleep_ms(3000);
+                end_game = true;
             }
-    
-            screen_refresh(&game_board, DRAW_MENU); 
-
-            accumulated_points = game_board.pacmans[0].points;      
+        } else if (game_board->game_over) {
+            draw_board(game_board, DRAW_GAME_OVER);
+            refresh_screen();
+            sleep_ms(2000);
+            end_game = true;
         }
-        print_board(&game_board);
-        unload_level(&game_board);
+        
+        print_board(game_board);
+        cleanup_board_threading(game_board);
+        unload_level(game_board);
+        free(game_board);
     }    
 
     terminal_cleanup();
