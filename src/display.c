@@ -18,7 +18,7 @@ int terminal_init() {
     keypad(stdscr, TRUE);
 
     // Make getch() non-blocking (return ERR if no input)
-    // nodelay(stdscr, TRUE); // Uncomment if non-blocking input is desired
+    nodelay(stdscr, TRUE); // Uncomment if non-blocking input is desired
 
     // Hide the cursor
     curs_set(0);
@@ -166,6 +166,8 @@ char get_input() {
         case 'A':
         case 'D':
         case 'Q':
+        case 'G':
+        case 'L':
 
             return (char)ch;
         
