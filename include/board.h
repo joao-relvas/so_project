@@ -60,8 +60,11 @@ typedef struct {
     char ghosts_files[MAX_GHOSTS][256]; // files with monster movements
     int tempo;              // Duration of each play
     
-    // Thread synchronization
+    // Thread synchronization - GRANULARIDADE FINA
     pthread_mutex_t board_mutex;   // Mutex para proteger o board
+    pthread_mutex_t ghost_mutex[MAX_GHOSTS]; // Mutex individual por fantasma
+    pthread_mutex_t pacman_mutex;  // Mutex para o pacman
+    pthread_mutex_t display_mutex; // Mutex para operações de display
     int game_running;              // Flag para controlar execução das threads
     int next_level;                // Flag para indicar próximo nível
     int game_over;                 // Flag para indicar fim de jogo
