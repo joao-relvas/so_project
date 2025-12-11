@@ -45,10 +45,10 @@ void* thread_pacman(void* arg) {
             
             // Comandos especiais
             if (play->command == 'Q') {
-                pthread_mutex_lock(&game_board->board_mutex);
+                pthread_mutex_lock(&game_board->pacman_mutex);
                 game_board->game_over = 1;
                 game_board->game_running = 0;
-                pthread_mutex_unlock(&game_board->board_mutex);
+                pthread_mutex_unlock(&game_board->pacman_mutex);
                 break;
             }
             
@@ -57,7 +57,8 @@ void* thread_pacman(void* arg) {
                 continue;
             }
             
-            // Move pacman com proteção de mutex
+            // Move pacman com proteção de mutex - apenas pacman + board
+            pthread_mutex_lock(&game_board->pacman_mutex);
             pthread_mutex_lock(&game_board->board_mutex);
             int result = move_pacman(game_board, 0, play);
             
@@ -69,8 +70,10 @@ void* thread_pacman(void* arg) {
                 game_board->game_running = 0;
             }
             pthread_mutex_unlock(&game_board->board_mutex);
+            pthread_mutex_unlock(&game_board->pacman_mutex);
         } else {
             // movimentos pré-definidos
+            pthread_mutex_lock(&game_board->pacman_mutex);
             pthread_mutex_lock(&game_board->board_mutex);
             play = &pacman->moves[pacman->current_move % pacman->n_moves];
             int result = move_pacman(game_board, 0, play);
@@ -83,6 +86,7 @@ void* thread_pacman(void* arg) {
                 game_board->game_running = 0;
             }
             pthread_mutex_unlock(&game_board->board_mutex);
+            pthread_mutex_unlock(&game_board->pacman_mutex);
             
             sleep_ms(game_board->tempo);
         }
@@ -91,17 +95,24 @@ void* thread_pacman(void* arg) {
     return NULL;
 }
 
-// Thread dos Fantasmas
-void* thread_ghosts(void* arg) {
-    board_t* game_board = (board_t*)arg;
+// Thread dos Fantasmas - INDIVIDUAL por fantasma para maior paralelismo
+typedef struct {
+    board_t* game_board;
+    int ghost_index;
+} ghost_thread_arg_t;
+
+void* thread_ghost_individual(void* arg) {
+    ghost_thread_arg_t* ghost_arg = (ghost_thread_arg_t*)arg;
+    board_t* game_board = ghost_arg->game_board;
+    int ghost_index = ghost_arg->ghost_index;
     
     while (game_board->game_running) {
+        // Apenas trava o mutex do próprio fantasma + board
+        pthread_mutex_lock(&game_board->ghost_mutex[ghost_index]);
         pthread_mutex_lock(&game_board->board_mutex);
         
-        for (int i = 0; i < game_board->n_ghosts; i++) {
-            ghost_t* ghost = &game_board->ghosts[i];
-            move_ghost(game_board, i, &ghost->moves[ghost->current_move % ghost->n_moves]);
-        }
+        ghost_t* ghost = &game_board->ghosts[ghost_index];
+        move_ghost(game_board, ghost_index, &ghost->moves[ghost->current_move % ghost->n_moves]);
         
         // Verifica se pacman ainda está vivo
         if (!game_board->pacmans[0].alive) {
@@ -110,6 +121,7 @@ void* thread_ghosts(void* arg) {
         }
         
         pthread_mutex_unlock(&game_board->board_mutex);
+        pthread_mutex_unlock(&game_board->ghost_mutex[ghost_index]);
         
         sleep_ms(game_board->tempo);
     }
@@ -122,10 +134,13 @@ void* thread_display(void* arg) {
     board_t* game_board = (board_t*)arg;
     
     while (game_board->game_running) {
+        // Usa mutex separado para display + leitura do board
+        pthread_mutex_lock(&game_board->display_mutex);
         pthread_mutex_lock(&game_board->board_mutex);
         draw_board(game_board, DRAW_MENU);
-        refresh_screen();
         pthread_mutex_unlock(&game_board->board_mutex);
+        refresh_screen();
+        pthread_mutex_unlock(&game_board->display_mutex);
         
         sleep_ms(game_board->tempo > 0 ? game_board->tempo : 100);
     }
@@ -136,6 +151,11 @@ void* thread_display(void* arg) {
 // Função auxiliar para inicializar flags do board
 void init_board_threading(board_t* game_board) {
     pthread_mutex_init(&game_board->board_mutex, NULL);
+    pthread_mutex_init(&game_board->pacman_mutex, NULL);
+    pthread_mutex_init(&game_board->display_mutex, NULL);
+    for (int i = 0; i < game_board->n_ghosts; i++) {
+        pthread_mutex_init(&game_board->ghost_mutex[i], NULL);
+    }
     game_board->game_running = 1;
     game_board->next_level = 0;
     game_board->game_over = 0;
@@ -144,6 +164,11 @@ void init_board_threading(board_t* game_board) {
 // Função auxiliar para destruir mutex
 void cleanup_board_threading(board_t* game_board) {
     pthread_mutex_destroy(&game_board->board_mutex);
+    pthread_mutex_destroy(&game_board->pacman_mutex);
+    pthread_mutex_destroy(&game_board->display_mutex);
+    for (int i = 0; i < game_board->n_ghosts; i++) {
+        pthread_mutex_destroy(&game_board->ghost_mutex[i]);
+    }
 }
 
 // Função para comparar strings (para qsort)
@@ -241,17 +266,33 @@ int main(int argc, char** argv) {
         draw_board(game_board, DRAW_MENU);
         refresh_screen();
 
-        // Cria as threads
-        pthread_t tid_pacman, tid_ghosts, tid_display;
+        // Cria as threads - AGORA COM UMA THREAD POR FANTASMA!
+        pthread_t tid_pacman, tid_display;
+        pthread_t* tid_ghosts = malloc(game_board->n_ghosts * sizeof(pthread_t));
+        ghost_thread_arg_t* ghost_args = malloc(game_board->n_ghosts * sizeof(ghost_thread_arg_t));
         
+        // Thread do Pacman
         pthread_create(&tid_pacman, NULL, thread_pacman, game_board);
-        pthread_create(&tid_ghosts, NULL, thread_ghosts, game_board);
+        
+        // Thread individual para cada fantasma (PARALELISMO REAL!)
+        for (int i = 0; i < game_board->n_ghosts; i++) {
+            ghost_args[i].game_board = game_board;
+            ghost_args[i].ghost_index = i;
+            pthread_create(&tid_ghosts[i], NULL, thread_ghost_individual, &ghost_args[i]);
+        }
+        
+        // Thread do Display
         pthread_create(&tid_display, NULL, thread_display, game_board);
         
         // Aguarda todas as threads terminarem
         pthread_join(tid_pacman, NULL);
-        pthread_join(tid_ghosts, NULL);
+        for (int i = 0; i < game_board->n_ghosts; i++) {
+            pthread_join(tid_ghosts[i], NULL);
+        }
         pthread_join(tid_display, NULL);
+        
+        free(tid_ghosts);
+        free(ghost_args);
         
         // Verifica resultado
         if (game_board->next_level) {

@@ -48,7 +48,7 @@ folders:
 # Clean object files and executable
 clean:
 	rm -f $(OBJ_DIR)/*.o
-	rm -f $(BIN_DIR)/$(TARGET)
+	rm -f $(BIN_DIR)/*
 	rm -f *.log
 
 # indentify targets that do not create files
