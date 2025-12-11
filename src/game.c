@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
+#include <dirent.h>
 
 #define CONTINUE_PLAY 0
 #define NEXT_LEVEL 1
@@ -145,6 +146,54 @@ void cleanup_board_threading(board_t* game_board) {
     pthread_mutex_destroy(&game_board->board_mutex);
 }
 
+// Função para comparar strings (para qsort)
+int compare_strings(const void* a, const void* b) {
+    return strcmp(*(const char**)a, *(const char**)b);
+}
+
+// Função para listar arquivos .lvl na pasta data/
+int list_level_files(char*** level_files) {
+    DIR* dir = opendir("data");
+    if (!dir) {
+        return 0;
+    }
+    
+    // Primeira passagem: contar arquivos .lvl
+    struct dirent* entry;
+    int count = 0;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strstr(entry->d_name, ".lvl") != NULL) {
+            count++;
+        }
+    }
+    
+    if (count == 0) {
+        closedir(dir);
+        return 0;
+    }
+    
+    // Aloca array de strings
+    *level_files = (char**)malloc(count * sizeof(char*));
+    
+    // Segunda passagem: preencher array
+    rewinddir(dir);
+    int i = 0;
+    while ((entry = readdir(dir)) != NULL && i < count) {
+        if (strstr(entry->d_name, ".lvl") != NULL) {
+            (*level_files)[i] = (char*)malloc(512);
+            snprintf((*level_files)[i], 512, "data/%s", entry->d_name);
+            i++;
+        }
+    }
+    
+    closedir(dir);
+    
+    // Ordena alfabeticamente
+    qsort(*level_files, count, sizeof(char*), compare_strings);
+    
+    return count;
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         printf("Usage: %s <level_directory>\n", argv[0]);
@@ -160,19 +209,30 @@ int main(int argc, char** argv) {
     
     int accumulated_points = 0;
     bool end_game = false;
-    int current_level = 1;  // Começa no nível 1
-    const int max_levels = 5;  // Total de níveis disponíveis
+    
+    // Lista todos os arquivos .lvl da pasta data/
+    char** level_files = NULL;
+    int total_levels = list_level_files(&level_files);
+    
+    if (total_levels == 0) {
+        terminal_cleanup();
+        printf("Nenhum arquivo .lvl encontrado na pasta data/\n");
+        close_debug_file();
+        return 1;
+    }
+    
+    debug("Encontrados %d níveis:\n", total_levels);
+    for (int i = 0; i < total_levels; i++) {
+        debug("  %d: %s\n", i+1, level_files[i]);
+    }
+    
     board_t* game_board = NULL;
 
-    while (!end_game && current_level <= max_levels) {
-        // Carrega o nível do arquivo
-        char level_path[256];
-        snprintf(level_path, sizeof(level_path), "data/%d.lvl", current_level);
-        
-        game_board = load_level_from_file(level_path, accumulated_points);
+    for (int current_level = 0; current_level < total_levels && !end_game; current_level++) {
+        game_board = load_level_from_file(level_files[current_level], accumulated_points);
         if (!game_board) {
-            debug("Erro ao carregar nível %d\n", current_level);
-            break;
+            debug("Erro ao carregar nível %s\n", level_files[current_level]);
+            continue;  // Pula este nível e tenta o próximo
         }
         
         init_board_threading(game_board);
@@ -199,22 +259,7 @@ int main(int argc, char** argv) {
             refresh_screen();
             sleep_ms(1000);  // Pausa para mostrar vitória
             accumulated_points = game_board->pacmans[0].points;
-            current_level++;  // Avança para o próximo nível
-            
-            // Verifica se completou todos os níveis
-            if (current_level > max_levels) {
-                clear();
-                attron(COLOR_PAIR(5) | A_BOLD);
-                mvprintw(10, 10, "=================================");
-                mvprintw(11, 10, "   PARABENS! VOCE VENCEU!      ");
-                mvprintw(12, 10, "   Completou todos os niveis!   ");
-                mvprintw(13, 10, "   Pontos totais: %d           ", accumulated_points);
-                mvprintw(14, 10, "=================================");
-                attroff(COLOR_PAIR(5) | A_BOLD);
-                refresh_screen();
-                sleep_ms(3000);
-                end_game = true;
-            }
+            // Continua para o próximo nível no loop
         } else if (game_board->game_over) {
             draw_board(game_board, DRAW_GAME_OVER);
             refresh_screen();
@@ -226,7 +271,27 @@ int main(int argc, char** argv) {
         cleanup_board_threading(game_board);
         unload_level(game_board);
         free(game_board);
-    }    
+    }
+    
+    // Se completou todos os níveis sem game over
+    if (!end_game && total_levels > 0) {
+        clear();
+        attron(COLOR_PAIR(5) | A_BOLD);
+        mvprintw(10, 10, "=================================");
+        mvprintw(11, 10, "   PARABENS! VOCE VENCEU!      ");
+        mvprintw(12, 10, "   Completou todos os niveis!   ");
+        mvprintw(13, 10, "   Pontos totais: %d           ", accumulated_points);
+        mvprintw(14, 10, "=================================");
+        attroff(COLOR_PAIR(5) | A_BOLD);
+        refresh_screen();
+        sleep_ms(3000);
+    }
+    
+    // Libera memória dos nomes dos arquivos
+    for (int i = 0; i < total_levels; i++) {
+        free(level_files[i]);
+    }
+    free(level_files);
 
     terminal_cleanup();
 

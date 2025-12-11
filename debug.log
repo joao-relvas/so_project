@@ -1,7 +1,12 @@
-=== [107399] LEVEL INFO ===
+Encontrados 4 níveis:
+  1: data/1.lvl
+  2: data/2.lvl
+  3: data/4.lvl
+  4: data/5.lvl
+=== [7670] LEVEL INFO ===
 Dimensions: 8 x 8
 Tempo: 100
-Pacman file: 1.p
+Pacman file: 
 Monster files (2):
   - 1.m
   - 3.m
@@ -11,12 +16,12 @@ WW WWWWW
 W    M W
 W     WW
 W     PW
-W   M  W
 W      W
+W M    W
 W      W
 WWWWWWWW
 ==================
-=== [107399] LEVEL INFO ===
+=== [7670] LEVEL INFO ===
 Dimensions: 10 x 10
 Tempo: 100
 Pacman file: 2.p
@@ -27,14 +32,12 @@ Monster files (2):
 === BOARD ===
 WWWWWWWWWW
 W        W
-WMWWW W  W
-W W  MW  W
+W WWW W  W
+W W   W  W
 W   W W  W
-W W W WW W
+WMW WMWW W
 W   W   PW
 W WWWWWWWW
 W        W
 WWWWWWWWWW
 ==================
-Killing 0 pacman
-
