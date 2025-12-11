@@ -452,6 +452,28 @@ board_t* load_level_from_file(char* level_path, int accumulated_points) {
         
         int pac_idx = linha * board->width + coluna;
         board->board[pac_idx].content = 'P';
+    } else {
+        // Sem arquivo PAC: Pacman manual no primeiro espaço livre
+        board->pacmans[0].alive = 1;
+        board->pacmans[0].points = accumulated_points;
+        board->pacmans[0].current_move = 0;
+        board->pacmans[0].n_moves = 0;  // 0 = controle manual
+        board->pacmans[0].passo = 0;
+        board->pacmans[0].waiting = 0;
+        
+        // Encontra primeiro espaço vazio (não parede, não portal)
+        int found = 0;
+        for (int y = 0; y < board->height && !found; y++) {
+            for (int x = 0; x < board->width && !found; x++) {
+                int idx = y * board->width + x;
+                if (board->board[idx].content == ' ' && !board->board[idx].has_portal) {
+                    board->pacmans[0].pos_x = x;
+                    board->pacmans[0].pos_y = y;
+                    board->board[idx].content = 'P';
+                    found = 1;
+                }
+            }
+        }
     }
     
     // Carrega os ghosts
