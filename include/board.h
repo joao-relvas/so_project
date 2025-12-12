@@ -68,6 +68,7 @@ typedef struct {
     int game_running;              // Flag para controlar execução das threads
     int next_level;                // Flag para indicar próximo nível
     int game_over;                 // Flag para indicar fim de jogo
+    int quicksave_active;          // Flag para impedir duplo quicksave
 } board_t;
 
 /*Makes the current thread sleep for 'int milliseconds' miliseconds*/
@@ -96,19 +97,5 @@ board_t* load_level_from_file(char* level_path, int accumulated_points);
 
 /*Unloads levels loaded by load_level*/
 void unload_level(board_t * board);
-
-// DEBUG FILE
-
-/*Opens the debug file*/
-void open_debug_file(char *filename);
-
-/*Closes the debug file*/
-void close_debug_file();
-
-/*Writes to the open debug file*/
-void debug(const char * format, ...);
-
-/*Writes the board and its contents to the open debug file*/
-void print_board(board_t* board);
 
 #endif

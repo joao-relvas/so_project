@@ -96,9 +96,9 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
             sscanf(line, "%*s %d %d", &pac->pos_x, &pac->pos_y);
         }
         else if (pac->n_moves < MAX_MOVES) {
-            // comandos: W, A, S, D, R, C, T
+            // comandos: W, A, S, D, R, C, T, G
             char cmd = line[0];
-            if (cmd == 'W' || cmd == 'A' || cmd == 'S' || cmd == 'D' || cmd == 'R' || cmd == 'C') {
+            if (cmd == 'W' || cmd == 'A' || cmd == 'S' || cmd == 'D' || cmd == 'R' || cmd == 'C' || cmd == 'G') {
                 pac->moves[pac->n_moves].command = cmd;
                 pac->moves[pac->n_moves].turns = 1;
                 pac->moves[pac->n_moves].turns_left = 1;
@@ -123,7 +123,7 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
     return 0;
 }
 
-// Parse ghost/monster from .m file
+// Parse ghost/monster dos arquivo .m
 int parse_ghost(ghost_t* ghost, char* path) {
     char** lines = read_file(path);
     if (!lines) return -1;
@@ -191,7 +191,7 @@ board_t* parse_lvl(char* path) {
     size_t i = 0;
     int board_start_line = -1;
 
-    // primeira passagem: ler metadados
+    // primeira passagem
     while (lines[i]) {
         char* line = lines[i];
         
