@@ -30,19 +30,18 @@ void* thread_pacman(void* arg) {
         pacman_t* pacman = &game_board->pacmans[0];
         command_t* play;
         
-        if (pacman->n_moves == 0) { // user input
+        if (pacman->n_moves == 0) {
             command_t c;
             c.command = get_input();
             
             if (c.command == '\0') {
-                sleep_ms(50); // pequeno delay para não sobrecarregar CPU
+                sleep_ms(50);
                 continue;
             }
             
             c.turns = 1;
             play = &c;
             
-            // Comandos especiais
             if (play->command == 'Q') {
                 pthread_mutex_lock(&game_board->pacman_mutex);
                 game_board->game_over = 1;
@@ -55,19 +54,17 @@ void* thread_pacman(void* arg) {
                 pthread_mutex_lock(&game_board->pacman_mutex);
                 if (game_board->quicksave_active) {
                     pthread_mutex_unlock(&game_board->pacman_mutex);
-                    continue; // Já existe um quicksave ativo
+                    continue;
                 }
                 game_board->quicksave_active = 1;
                 pthread_mutex_unlock(&game_board->pacman_mutex);
                 
-                // Para todas as threads para fazer o fork
                 pthread_mutex_lock(&game_board->board_mutex);
-                game_board->game_running = 0; // Sinaliza para threads pararem
+                game_board->game_running = 0;
                 pthread_mutex_unlock(&game_board->board_mutex);
-                break; // Sai da thread para fazer fork no main
+                break;
             }
             
-            // Move pacman com proteção de mutex - apenas pacman + board
             pthread_mutex_lock(&game_board->pacman_mutex);
             pthread_mutex_lock(&game_board->board_mutex);
             int result = move_pacman(game_board, 0, play);
@@ -82,22 +79,19 @@ void* thread_pacman(void* arg) {
             pthread_mutex_unlock(&game_board->board_mutex);
             pthread_mutex_unlock(&game_board->pacman_mutex);
         } else {
-            // movimentos pré-definidos
             pthread_mutex_lock(&game_board->pacman_mutex);
             pthread_mutex_lock(&game_board->board_mutex);
             play = &pacman->moves[pacman->current_move % pacman->n_moves];
             
-            // Verifica se é comando de quicksave no modo automático
             if (play->command == 'G') {
                 if (!game_board->quicksave_active) {
-                    pacman->current_move++; // Avança para o próximo comando
+                    pacman->current_move++;
                     game_board->quicksave_active = 1;
                     game_board->game_running = 0;
                     pthread_mutex_unlock(&game_board->board_mutex);
                     pthread_mutex_unlock(&game_board->pacman_mutex);
                     break;
                 }
-                // Se já existe quicksave, ignora e avança
                 pacman->current_move++;
                 pthread_mutex_unlock(&game_board->board_mutex);
                 pthread_mutex_unlock(&game_board->pacman_mutex);
@@ -124,7 +118,6 @@ void* thread_pacman(void* arg) {
     return NULL;
 }
 
-// Thread dos Fantasmas - INDIVIDUAL por fantasma para maior paralelismo
 typedef struct {
     board_t* game_board;
     int ghost_index;
@@ -136,14 +129,12 @@ void* thread_ghost_individual(void* arg) {
     int ghost_index = ghost_arg->ghost_index;
     
     while (game_board->game_running) {
-        // Apenas trava o mutex do próprio fantasma + board
         pthread_mutex_lock(&game_board->ghost_mutex[ghost_index]);
         pthread_mutex_lock(&game_board->board_mutex);
         
         ghost_t* ghost = &game_board->ghosts[ghost_index];
         move_ghost(game_board, ghost_index, &ghost->moves[ghost->current_move % ghost->n_moves]);
         
-        // Verifica se pacman ainda está vivo
         if (!game_board->pacmans[0].alive) {
             game_board->game_over = 1;
             game_board->game_running = 0;
@@ -158,12 +149,10 @@ void* thread_ghost_individual(void* arg) {
     return NULL;
 }
 
-// Thread do Display - atualiza a tela periodicamente
 void* thread_display(void* arg) {
     board_t* game_board = (board_t*)arg;
     
     while (game_board->game_running) {
-        // Usa mutex separado para display + leitura do board
         pthread_mutex_lock(&game_board->display_mutex);
         pthread_mutex_lock(&game_board->board_mutex);
         draw_board(game_board, DRAW_MENU);
@@ -177,7 +166,6 @@ void* thread_display(void* arg) {
     return NULL;
 }
 
-// Função auxiliar para inicializar flags do board
 void init_board_threading(board_t* game_board) {
     pthread_mutex_init(&game_board->board_mutex, NULL);
     pthread_mutex_init(&game_board->pacman_mutex, NULL);
@@ -191,7 +179,6 @@ void init_board_threading(board_t* game_board) {
     game_board->quicksave_active = 0;
 }
 
-// Função auxiliar para destruir mutex
 void cleanup_board_threading(board_t* game_board) {
     pthread_mutex_destroy(&game_board->board_mutex);
     pthread_mutex_destroy(&game_board->pacman_mutex);

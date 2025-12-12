@@ -5,12 +5,12 @@
 #include <time.h>
 #include <unistd.h>
 #include <string.h>
-#include <fcntl.h>   // para open()
-#include <stdlib.h>  // para exit()
+#include <fcntl.h>
+#include <stdlib.h>
 
 int ensure_capacity(char ***lines_p, size_t *lines_cap_p, size_t lines_count) {
     size_t cap = *lines_cap_p;
-    if (lines_count + 1 >= cap) { /* +1 se quer reservar lugar pro NULL terminador */
+    if (lines_count + 1 >= cap) {
         size_t new_cap = cap ? cap * 2 : 8;
         char **tmp = realloc(*lines_p, (new_cap + 1) * sizeof(char*));
         if (!tmp) return -1;
@@ -48,7 +48,6 @@ char** read_file(char* path) {
         }
     }
     
-    // se o arquivo não terminar com '\n', adiciona a última linha
     if (pos > 0) {
         line[pos] = '\0';
         if (ensure_capacity(&lines, &lines_cap, lines_count) < 0) {
@@ -67,7 +66,6 @@ char** read_file(char* path) {
     return lines;
 }
 
-// Parse pacman from .p file
 int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
     char** lines = read_file(path);
     if (!lines) return -1;
@@ -96,7 +94,6 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
             sscanf(line, "%*s %d %d", &pac->pos_x, &pac->pos_y);
         }
         else if (pac->n_moves < MAX_MOVES) {
-            // comandos: W, A, S, D, R, C, T, G
             char cmd = line[0];
             if (cmd == 'W' || cmd == 'A' || cmd == 'S' || cmd == 'D' || cmd == 'R' || cmd == 'C' || cmd == 'G') {
                 pac->moves[pac->n_moves].command = cmd;
@@ -123,7 +120,6 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
     return 0;
 }
 
-// Parse ghost/monster dos arquivo .m
 int parse_ghost(ghost_t* ghost, char* path) {
     char** lines = read_file(path);
     if (!lines) return -1;
