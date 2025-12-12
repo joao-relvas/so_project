@@ -1,69 +1,7 @@
-Encontrados 4 níveis:
+Encontrados 2 níveis:
   1: data/1.lvl
   2: data/2.lvl
-  3: data/4.lvl
-  4: data/5.lvl
-=== [12404] LEVEL INFO ===
-Dimensions: 8 x 8
-Tempo: 100
-Pacman file: 
-Monster files (2):
-  - 1.m
-  - 3.m
+Killing 0 pacman
 
-=== BOARD ===
-WW WWWWW
-W   M  W
-W     WW
-W     PW
-W      W
-W    M W
-W      W
-WWWWWWWW
-==================
-=== [12404] LEVEL INFO ===
-Dimensions: 10 x 10
-Tempo: 100
-Pacman file: 2.p
-Monster files (2):
-  - 2.m
-  - 3.m
+Killing 0 pacman
 
-=== BOARD ===
-WWWWWWWWWW
-W        W
-W WWW W  W
-W W  MW  W
-W   W W  W
-W W W WW W
-W   W   PW
-WMWWWWWWWW
-W        W
-WWWWWWWWWW
-==================
-=== [12404] LEVEL INFO ===
-Dimensions: 14 x 14
-Tempo: 100
-Pacman file: 4.p
-Monster files (4):
-  - 6.m
-  - 7.m
-  - 8.m
-  - 9.m
-
-=== BOARD ===
-WWWWWWWWWWWWWW
-WP     M  WWWW
-W WWWWWW  W  W
-W W   M W W  W
-W W WWWMW W  W
-WMW W W   W  W
-W W W W   W  W
-W   W WWWWWW W
-W WWW       WW
-W W   WWWWW  W
-W WWWWW      W
-W       WWWWWW
-W WWWWWWW WWWW
-WWWWWWWWWWWWWW
-==================
