@@ -142,10 +142,17 @@ int main(int argc, char* argv[]) {
         int victory = current_board.victory;
         pthread_mutex_unlock(&board_mutex);
         
-        if (game_over || victory) {
-            usleep(2000000); // Wait 2 seconds
+        if (game_over) {
+            usleep(1500000); // small pause to show result
             running = 0;
             break;
+        }
+        
+        if (victory) {
+            // Keep running so player can continue or quit manually
+            // Do not auto-exit; just slow down polling
+            usleep(50000);
+            continue;
         }
         
         usleep(10000); // 10ms sleep to avoid busy-wait

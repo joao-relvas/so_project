@@ -96,8 +96,10 @@ int move_pacman(board_t* board, int pacman_index, command_t* command) {
     char target_content = board->board[new_index].content;
 
     if (board->board[new_index].has_portal) {
+        pthread_rwlock_wrlock(&board->state_lock);
         board->board[old_index].content = ' ';
         board->board[new_index].content = 'P';
+        pthread_rwlock_unlock(&board->state_lock);
         return REACHED_PORTAL;
     }
 
@@ -110,9 +112,13 @@ int move_pacman(board_t* board, int pacman_index, command_t* command) {
         return DEAD_PACMAN;
     }
 
-    // Lock das posições antes de modificar
-    pthread_mutex_lock(&board->board[old_index].pos_mutex);
-    pthread_mutex_lock(&board->board[new_index].pos_mutex);
+    // Lock positions in a fixed order to avoid lock-order inversions
+    int first = old_index < new_index ? old_index : new_index;
+    int second = old_index < new_index ? new_index : old_index;
+
+    pthread_rwlock_wrlock(&board->state_lock);
+    pthread_mutex_lock(&board->board[first].pos_mutex);
+    pthread_mutex_lock(&board->board[second].pos_mutex);
     
     if (board->board[new_index].has_dot) {
         pac->points++;
@@ -126,6 +132,7 @@ int move_pacman(board_t* board, int pacman_index, command_t* command) {
     
     pthread_mutex_unlock(&board->board[new_index].pos_mutex);
     pthread_mutex_unlock(&board->board[old_index].pos_mutex);
+    pthread_rwlock_unlock(&board->state_lock);
 
     return VALID_MOVE;
 }
@@ -226,9 +233,13 @@ int move_ghost_charged(board_t* board, int ghost_index, char direction) {
     int old_index = get_board_index(board, ghost->pos_x, ghost->pos_y);
     int new_index = get_board_index(board, new_x, new_y);
 
-    // Lock das posições antes de modificar
-    pthread_mutex_lock(&board->board[old_index].pos_mutex);
-    pthread_mutex_lock(&board->board[new_index].pos_mutex);
+    // Lock positions in fixed order to avoid lock-order inversions
+    int first = old_index < new_index ? old_index : new_index;
+    int second = old_index < new_index ? new_index : old_index;
+
+    pthread_rwlock_wrlock(&board->state_lock);
+    pthread_mutex_lock(&board->board[first].pos_mutex);
+    pthread_mutex_lock(&board->board[second].pos_mutex);
     
     board->board[old_index].content = ' ';
     ghost->pos_x = new_x;
@@ -237,6 +248,7 @@ int move_ghost_charged(board_t* board, int ghost_index, char direction) {
     
     pthread_mutex_unlock(&board->board[new_index].pos_mutex);
     pthread_mutex_unlock(&board->board[old_index].pos_mutex);
+    pthread_rwlock_unlock(&board->state_lock);
     
     return result;
 }
@@ -316,9 +328,13 @@ int move_ghost(board_t* board, int ghost_index, command_t* command) {
         result = find_and_kill_pacman(board, new_x, new_y);
     }
 
-    // Lock das posições antes de modificar
-    pthread_mutex_lock(&board->board[old_index].pos_mutex);
-    pthread_mutex_lock(&board->board[new_index].pos_mutex);
+    // Lock positions in fixed order to avoid lock-order inversions
+    int first = old_index < new_index ? old_index : new_index;
+    int second = old_index < new_index ? new_index : old_index;
+
+    pthread_rwlock_wrlock(&board->state_lock);
+    pthread_mutex_lock(&board->board[first].pos_mutex);
+    pthread_mutex_lock(&board->board[second].pos_mutex);
     
     board->board[old_index].content = ' ';
     ghost->pos_x = new_x;
@@ -327,6 +343,7 @@ int move_ghost(board_t* board, int ghost_index, command_t* command) {
     
     pthread_mutex_unlock(&board->board[new_index].pos_mutex);
     pthread_mutex_unlock(&board->board[old_index].pos_mutex);
+    pthread_rwlock_unlock(&board->state_lock);
     
     return result;
 }

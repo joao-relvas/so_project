@@ -32,6 +32,8 @@ typedef struct {
     pthread_t* ghost_threads;
     
     int should_stop;
+    int advance_level;
+    int current_level;
     pthread_mutex_t session_mutex;
 } session_t;
 
@@ -79,36 +81,36 @@ void* board_update_thread(void* arg) {
     session_t* session = (session_t*)arg;
     board_t* board = &session->board;
     
-    while (!session->should_stop) {
+    while (1) {
         pthread_mutex_lock(&session->session_mutex);
-        
-        if (session->notif_pipe_fd < 0) {
-            pthread_mutex_unlock(&session->session_mutex);
-            break;
-        }
+        int stop = session->should_stop;
+        int notif_fd = session->notif_pipe_fd;
+        pthread_mutex_unlock(&session->session_mutex);
+
+        if (stop) break;
+        if (notif_fd < 0) break;
         
         // Prepare board message
         board_msg_t msg;
         msg.op_code = OP_CODE_BOARD;
+        pthread_mutex_lock(&board->game_state_mutex);
         msg.width = board->width;
         msg.height = board->height;
         msg.tempo = board->tempo;
-        
-        pthread_mutex_lock(&board->game_state_mutex);
         msg.victory = board->victory;
         msg.game_over = board->game_over;
         msg.accumulated_points = board->accumulated_points;
         pthread_mutex_unlock(&board->game_state_mutex);
         
         // Write message header
-        if (write_exact(session->notif_pipe_fd, &msg, sizeof(msg)) != sizeof(msg)) {
-            pthread_mutex_unlock(&session->session_mutex);
+        if (write_exact(notif_fd, &msg, sizeof(msg)) != sizeof(msg)) {
             break;
         }
         
         // Serialize board data with dots and portals
         char* board_data = malloc(board->width * board->height);
         if (board_data) {
+            pthread_rwlock_rdlock(&board->state_lock);
             for (int i = 0; i < board->height * board->width; i++) {
                 char cell = board->board[i].content;
                 
@@ -129,16 +131,14 @@ void* board_update_thread(void* arg) {
                     board_data[i] = cell;  // M for monsters, etc
                 }
             }
+            pthread_rwlock_unlock(&board->state_lock);
             
-            if (write_exact(session->notif_pipe_fd, board_data, board->width * board->height) != (ssize_t)(board->width * board->height)) {
+            if (write_exact(notif_fd, board_data, board->width * board->height) != (ssize_t)(board->width * board->height)) {
                 free(board_data);
-                pthread_mutex_unlock(&session->session_mutex);
                 break;
             }
             free(board_data);
         }
-        
-        pthread_mutex_unlock(&session->session_mutex);
         
         // Sleep for tempo milliseconds
         usleep(board->tempo * 1000);
@@ -161,7 +161,11 @@ void* ghost_thread(void* arg) {
     
     free(garg);
     
-    while (!session->should_stop) {
+    while (1) {
+        pthread_mutex_lock(&session->session_mutex);
+        int stop = session->should_stop;
+        pthread_mutex_unlock(&session->session_mutex);
+        if (stop) break;
         pthread_mutex_lock(&board->game_state_mutex);
         int game_over = board->game_over;
         int victory = board->victory;
@@ -177,17 +181,22 @@ void* ghost_thread(void* arg) {
         
         ghost_t* ghost = &board->ghosts[ghost_index];
         
-        if (ghost->current_move < ghost->n_moves) {
-            command_t* cmd = &ghost->moves[ghost->current_move];
+        if (ghost->n_moves > 0) {
+            int idx = ghost->current_move % ghost->n_moves;
+            command_t* cmd = &ghost->moves[idx];
             pthread_mutex_lock(&board->ghost_mutex[ghost_index]);
             int result = move_ghost(board, ghost_index, cmd);
             pthread_mutex_unlock(&board->ghost_mutex[ghost_index]);
             
-            if (result == DEAD_PACMAN) {
-                pthread_mutex_lock(&board->game_state_mutex);
-                board->game_over = 1;
-                pthread_mutex_unlock(&board->game_state_mutex);
-            }
+                if (result == DEAD_PACMAN) {
+                    pthread_mutex_lock(&board->game_state_mutex);
+                    board->game_over = 1;
+                    pthread_mutex_unlock(&board->game_state_mutex);
+                    pthread_mutex_lock(&session->session_mutex);
+                    session->should_stop = 1;
+                    pthread_mutex_unlock(&session->session_mutex);
+                    break;
+                }
         }
         
         usleep(board->tempo * 1000);
@@ -218,7 +227,9 @@ void* pacman_thread(void* arg) {
         char op_code = buffer[0];
         
         if (op_code == OP_CODE_DISCONNECT) {
+            pthread_mutex_lock(&session->session_mutex);
             session->should_stop = 1;
+            pthread_mutex_unlock(&session->session_mutex);
             break;
         }
         else if (op_code == OP_CODE_PLAY) {
@@ -227,12 +238,11 @@ void* pacman_thread(void* arg) {
             }
             
             char command = buffer[1];
-            
             pthread_mutex_lock(&board->game_state_mutex);
             int game_over = board->game_over;
             int victory = board->victory;
             pthread_mutex_unlock(&board->game_state_mutex);
-            
+
             if (!game_over && !victory && board->n_pacmans > 0) {
                 command_t cmd;
                 cmd.command = command;
@@ -252,11 +262,20 @@ void* pacman_thread(void* arg) {
                     board->next_level = 1;
                     board->victory = 1;
                     pthread_mutex_unlock(&board->game_state_mutex);
+                    pthread_mutex_lock(&session->session_mutex);
+                    session->advance_level = 1;
+                    session->should_stop = 1;
+                    pthread_mutex_unlock(&session->session_mutex);
+                    break;
                 }
                 else if (result == DEAD_PACMAN) {
                     pthread_mutex_lock(&board->game_state_mutex);
                     board->game_over = 1;
                     pthread_mutex_unlock(&board->game_state_mutex);
+                    pthread_mutex_lock(&session->session_mutex);
+                    session->should_stop = 1;
+                    pthread_mutex_unlock(&session->session_mutex);
+                    break;
                 }
                 
                 // Update accumulated points
@@ -275,7 +294,7 @@ void* pacman_thread(void* arg) {
 }
 
 // Initialize a board for a session
-static int init_session_board(session_t* session, const char* levels_dir) {
+static int init_session_board(session_t* session, const char* levels_dir, int level_idx, int carry_points) {
     board_t* board = &session->board;
     
     // Initialize mutexes
@@ -290,7 +309,7 @@ static int init_session_board(session_t* session, const char* levels_dir) {
     
     // Load level
     char level_path[512];
-    snprintf(level_path, sizeof(level_path), "%s/1.lvl", levels_dir);
+    snprintf(level_path, sizeof(level_path), "%s/%d.lvl", levels_dir, level_idx);
     
     if (read_level(board, level_path, (char*)levels_dir) != 0) {
         fprintf(stderr, "Failed to load level: %s\n", level_path);
@@ -298,7 +317,7 @@ static int init_session_board(session_t* session, const char* levels_dir) {
     }
     
     // Load pacman
-    if (read_pacman(board, 0) != 0) {
+    if (read_pacman(board, carry_points) != 0) {
         fprintf(stderr, "Failed to load pacman\n");
         return -1;
     }
@@ -314,7 +333,7 @@ static int init_session_board(session_t* session, const char* levels_dir) {
     board->game_over = 0;
     board->victory = 0;
     board->next_level = 0;
-    board->accumulated_points = 0;
+    board->accumulated_points = carry_points;
     
     // Initialize position mutexes
     for (int i = 0; i < board->width * board->height; i++) {
@@ -360,62 +379,92 @@ static void cleanup_board(board_t* board) {
 void* session_thread(void* arg) {
     session_t* session = (session_t*)arg;
     
-    // Initialize board
-    if (init_session_board(session, server.levels_dir) != 0) {
-        fprintf(stderr, "Failed to initialize session board\n");
-        session->should_stop = 1;
-        return NULL;
-    }
-    
-    printf("Session %d: Board initialized\n", session->session_id);
-    
-    // Create pacman thread
-    if (pthread_create(&session->pacman_thread, NULL, pacman_thread, session) != 0) {
-        fprintf(stderr, "Failed to create pacman thread\n");
-        session->should_stop = 1;
-        return NULL;
-    }
-    
-    // Create ghost threads
-    board_t* board = &session->board;
-    session->ghost_threads = malloc(sizeof(pthread_t) * board->n_ghosts);
-    
-    for (int i = 0; i < board->n_ghosts; i++) {
-        typedef struct {
-            session_t* session;
-            int ghost_index;
-        } ghost_arg_t;
-        
-        ghost_arg_t* garg = malloc(sizeof(ghost_arg_t));
-        garg->session = session;
-        garg->ghost_index = i;
-        
-        if (pthread_create(&session->ghost_threads[i], NULL, ghost_thread, garg) != 0) {
-            fprintf(stderr, "Failed to create ghost thread %d\n", i);
-            free(garg);
+    int carry_points = 0;
+    session->current_level = session->current_level > 0 ? session->current_level : 1;
+
+    while (1) {
+        char level_path[512];
+        snprintf(level_path, sizeof(level_path), "%s/%d.lvl", server.levels_dir, session->current_level);
+        if (access(level_path, F_OK) != 0) {
+            break; // no more levels
         }
+
+        session->should_stop = 0;
+        session->advance_level = 0;
+
+        if (init_session_board(session, server.levels_dir, session->current_level, carry_points) != 0) {
+            fprintf(stderr, "Failed to initialize session board for level %d\n", session->current_level);
+            break;
+        }
+        
+        printf("Session %d: Board initialized (level %d)\n", session->session_id, session->current_level);
+        
+        // Create pacman thread
+        if (pthread_create(&session->pacman_thread, NULL, pacman_thread, session) != 0) {
+            fprintf(stderr, "Failed to create pacman thread\n");
+            session->should_stop = 1;
+            cleanup_board(&session->board);
+            break;
+        }
+        
+        // Create ghost threads
+        board_t* board = &session->board;
+        session->ghost_threads = malloc(sizeof(pthread_t) * board->n_ghosts);
+        
+        for (int i = 0; i < board->n_ghosts; i++) {
+            typedef struct {
+                session_t* session;
+                int ghost_index;
+            } ghost_arg_t;
+            
+            ghost_arg_t* garg = malloc(sizeof(ghost_arg_t));
+            garg->session = session;
+            garg->ghost_index = i;
+            
+            if (pthread_create(&session->ghost_threads[i], NULL, ghost_thread, garg) != 0) {
+                fprintf(stderr, "Failed to create ghost thread %d\n", i);
+                free(garg);
+            }
+        }
+        
+        // Create board update thread
+        if (pthread_create(&session->update_thread, NULL, board_update_thread, session) != 0) {
+            fprintf(stderr, "Failed to create update thread\n");
+            session->should_stop = 1;
+        }
+        
+        // Wait for threads to finish
+        pthread_join(session->pacman_thread, NULL);
+        pthread_join(session->update_thread, NULL);
+        
+        for (int i = 0; i < board->n_ghosts; i++) {
+            pthread_join(session->ghost_threads[i], NULL);
+        }
+        
+        free(session->ghost_threads);
+        
+        // Preserve points for next level
+        pthread_mutex_lock(&board->game_state_mutex);
+        carry_points = board->accumulated_points;
+        pthread_mutex_unlock(&board->game_state_mutex);
+
+        // Cleanup
+        cleanup_board(board);
+
+        // Next level?
+        pthread_mutex_lock(&session->session_mutex);
+        int advance = session->advance_level;
+        session->should_stop = 0;
+        session->advance_level = 0;
+        pthread_mutex_unlock(&session->session_mutex);
+
+        if (advance) {
+            session->current_level += 1;
+            continue;
+        }
+        break;
     }
-    
-    // Create board update thread
-    if (pthread_create(&session->update_thread, NULL, board_update_thread, session) != 0) {
-        fprintf(stderr, "Failed to create update thread\n");
-        session->should_stop = 1;
-        return NULL;
-    }
-    
-    // Wait for threads to finish
-    pthread_join(session->pacman_thread, NULL);
-    pthread_join(session->update_thread, NULL);
-    
-    for (int i = 0; i < board->n_ghosts; i++) {
-        pthread_join(session->ghost_threads[i], NULL);
-    }
-    
-    free(session->ghost_threads);
-    
-    // Cleanup
-    cleanup_board(board);
-    
+
     pthread_mutex_lock(&session->session_mutex);
     if (session->req_pipe_fd >= 0) {
         close(session->req_pipe_fd);
@@ -529,6 +578,8 @@ void* accept_connections(void* arg) {
             session->session_id = session_idx;
             session->active = 1;
             session->should_stop = 0;
+            session->advance_level = 0;
+            session->current_level = 1;
             strncpy(session->req_pipe_path, req_pipe_path, MAX_PIPE_PATH_LENGTH);
             strncpy(session->notif_pipe_path, notif_pipe_path, MAX_PIPE_PATH_LENGTH);
             pthread_mutex_init(&session->session_mutex, NULL);
