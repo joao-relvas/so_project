@@ -2,11 +2,11 @@
 #include "display.h"
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 #include <string.h>
 #include <fcntl.h>
-#include <stdlib.h>
 
 int ensure_capacity(char ***lines_p, size_t *lines_cap_p, size_t lines_count) {
     size_t cap = *lines_cap_p;
@@ -21,13 +21,23 @@ int ensure_capacity(char ***lines_p, size_t *lines_cap_p, size_t lines_count) {
 }
 
 char** read_file(char* path) {
+    // Validação de input
+    if (!path || path[0] == '\0') {
+        fprintf(stderr, "Erro: Caminho de arquivo inválido\n");
+        return NULL;
+    }
+    
     int fd, pos = 0;
     char buffer[1024], line[1024];
     size_t bytes_read, lines_count = 0, lines_cap = 0;
     char** lines = NULL;
 
     fd = open(path, O_RDONLY);
-    if (fd < 0) { perror("open"); return NULL; }
+    if (fd < 0) { 
+        perror("open");
+        fprintf(stderr, "Erro ao abrir arquivo: %s\n", path);
+        return NULL;
+    }
  
     while((bytes_read = read(fd, buffer, sizeof(buffer) - 1)) > 0) {
         for (size_t i = 0; i < bytes_read; i++) {
@@ -67,6 +77,16 @@ char** read_file(char* path) {
 }
 
 int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
+    // Validação de inputs
+    if (!pac || !path) {
+        fprintf(stderr, "Erro: Parâmetros inválidos em parse_pacman\n");
+        return -1;
+    }
+    if (accumulated_points < 0) {
+        fprintf(stderr, "Aviso: Pontos acumulados negativos\n");
+        accumulated_points = 0;
+    }
+    
     char** lines = read_file(path);
     if (!lines) return -1;
 
@@ -95,6 +115,7 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
         }
         else if (pac->n_moves < MAX_MOVES) {
             char cmd = line[0];
+            // Validação de comandos
             if (cmd == 'W' || cmd == 'A' || cmd == 'S' || cmd == 'D' || cmd == 'R' || cmd == 'C' || cmd == 'G') {
                 pac->moves[pac->n_moves].command = cmd;
                 pac->moves[pac->n_moves].turns = 1;
@@ -104,12 +125,22 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
             else if (cmd == 'T') {
                 int turns;
                 if (sscanf(line, "T %d", &turns) == 1) {
+                    if (turns <= 0 || turns > 1000) {
+                        fprintf(stderr, "Aviso: Valor de turns inválido em %s: %d\n", path, turns);
+                        i++;
+                        continue;
+                    }
                     pac->moves[pac->n_moves].command = 'T';
                     pac->moves[pac->n_moves].turns = turns;
                     pac->moves[pac->n_moves].turns_left = turns;
                     pac->n_moves++;
                 }
             }
+            else {
+                fprintf(stderr, "Aviso: Comando desconhecido ignorado em %s: %c\n", path, cmd);
+            }
+        } else {
+            fprintf(stderr, "Aviso: Número máximo de movimentos atingido em %s\n", path);
         }
 
         i++;
@@ -121,6 +152,12 @@ int parse_pacman(pacman_t* pac, char* path, int accumulated_points) {
 }
 
 int parse_ghost(ghost_t* ghost, char* path) {
+    // Validação de inputs
+    if (!ghost || !path) {
+        fprintf(stderr, "Erro: Parâmetros inválidos em parse_ghost\n");
+        return -1;
+    }
+    
     char** lines = read_file(path);
     if (!lines) return -1;
 
@@ -148,6 +185,7 @@ int parse_ghost(ghost_t* ghost, char* path) {
         }
         else if (ghost->n_moves < MAX_MOVES) {
             char cmd = line[0];
+            // Validação de comandos
             if (cmd == 'W' || cmd == 'A' || cmd == 'S' || cmd == 'D' || cmd == 'R' || cmd == 'C') {
                 ghost->moves[ghost->n_moves].command = cmd;
                 ghost->moves[ghost->n_moves].turns = 1;
@@ -157,12 +195,22 @@ int parse_ghost(ghost_t* ghost, char* path) {
             else if (cmd == 'T') {
                 int turns;
                 if (sscanf(line, "T %d", &turns) == 1) {
+                    if (turns <= 0 || turns > 1000) {
+                        fprintf(stderr, "Aviso: Valor de turns inválido em %s: %d\n", path, turns);
+                        i++;
+                        continue;
+                    }
                     ghost->moves[ghost->n_moves].command = 'T';
                     ghost->moves[ghost->n_moves].turns = turns;
                     ghost->moves[ghost->n_moves].turns_left = turns;
                     ghost->n_moves++;
                 }
             }
+            else {
+                fprintf(stderr, "Aviso: Comando desconhecido ignorado em %s: %c\n", path, cmd);
+            }
+        } else {
+            fprintf(stderr, "Aviso: Número máximo de movimentos atingido em %s\n", path);
         }
 
         i++;
@@ -174,6 +222,12 @@ int parse_ghost(ghost_t* ghost, char* path) {
 }
 
 board_t* parse_lvl(char* path) {
+    // Validação de input
+    if (!path || path[0] == '\0') {
+        fprintf(stderr, "Erro: Caminho de arquivo inválido em parse_lvl\n");
+        return NULL;
+    }
+    
     char** lines = read_file(path);
     if (!lines) return NULL;
 
@@ -229,6 +283,17 @@ board_t* parse_lvl(char* path) {
     }
 
     if (board->width <= 0 || board->height <= 0) {
+        fprintf(stderr, "Erro: Dimensões inválidas no arquivo %s (width=%d, height=%d)\n", 
+                path, board->width, board->height);
+        free(board);
+        for (size_t k = 0; lines[k]; k++) free(lines[k]);
+        free(lines);
+        return NULL;
+    }
+    
+    // Validação adicional de limites
+    if (board->width > 200 || board->height > 200) {
+        fprintf(stderr, "Erro: Dimensões muito grandes em %s (max 200x200)\n", path);
         free(board);
         for (size_t k = 0; lines[k]; k++) free(lines[k]);
         free(lines);
@@ -282,4 +347,111 @@ board_t* parse_lvl(char* path) {
     free(lines);
 
     return board;
+}
+
+// Wrapper functions for server compatibility
+int read_level(board_t* board, char* filename, char* dirname) {
+    if (!board || !filename || !dirname) {
+        return -1;
+    }
+    
+    board_t* loaded = parse_lvl(filename);
+    if (!loaded) {
+        return -1;
+    }
+    
+    // Copy loaded board to the provided board structure
+    *board = *loaded;
+    
+    // Don't free the board itself, just the container
+    free(loaded);
+    
+    // Store the dirname for later use
+    strncpy(board->level_name, dirname, sizeof(board->level_name) - 1);
+    
+    return 0;
+}
+
+int read_pacman(board_t* board, int points) {
+    if (!board || !board->pacmans) {
+        return -1;
+    }
+    
+    // If pacman_file is specified, load from file
+    if (board->pacman_file[0] != '\0') {
+        char pacman_path[1024];
+        
+        if (board->pacman_file[0] == '/') {
+            snprintf(pacman_path, sizeof(pacman_path), "%s", board->pacman_file);
+        } else {
+            snprintf(pacman_path, sizeof(pacman_path), "%s/%s", board->level_name, board->pacman_file);
+        }
+        
+        if (parse_pacman(&board->pacmans[0], pacman_path, points) < 0) {
+            return -1;
+        }
+        
+        // Swap coordinates (parser uses row,col; board uses x,y)
+        int linha = board->pacmans[0].pos_x;
+        int coluna = board->pacmans[0].pos_y;
+        board->pacmans[0].pos_x = coluna;
+        board->pacmans[0].pos_y = linha;
+        
+        int pac_idx = linha * board->width + coluna;
+        board->board[pac_idx].content = 'P';
+    } else {
+        // Manual control - place pacman in first free space
+        board->pacmans[0].alive = 1;
+        board->pacmans[0].points = points;
+        board->pacmans[0].current_move = 0;
+        board->pacmans[0].n_moves = 0;
+        board->pacmans[0].passo = 0;
+        board->pacmans[0].waiting = 0;
+        
+        int found = 0;
+        for (int y = 0; y < board->height && !found; y++) {
+            for (int x = 0; x < board->width && !found; x++) {
+                int idx = y * board->width + x;
+                if (board->board[idx].content == ' ' && !board->board[idx].has_portal) {
+                    board->pacmans[0].pos_x = x;
+                    board->pacmans[0].pos_y = y;
+                    board->board[idx].content = 'P';
+                    found = 1;
+                }
+            }
+        }
+    }
+    
+    return 0;
+}
+
+int read_ghosts(board_t* board) {
+    if (!board || !board->ghosts) {
+        return -1;
+    }
+    
+    for (int i = 0; i < board->n_ghosts; i++) {
+        char ghost_path[1024];
+        
+        if (board->ghosts_files[i][0] == '/') {
+            snprintf(ghost_path, sizeof(ghost_path), "%s", board->ghosts_files[i]);
+        } else {
+            snprintf(ghost_path, sizeof(ghost_path), "%s/%s", board->level_name, board->ghosts_files[i]);
+        }
+        
+        if (parse_ghost(&board->ghosts[i], ghost_path) < 0) {
+            return -1;
+        }
+        
+        // Swap coordinates (parser uses row,col; board uses x,y)
+        int linha = board->ghosts[i].pos_x;
+        int coluna = board->ghosts[i].pos_y;
+        board->ghosts[i].pos_x = coluna;
+        board->ghosts[i].pos_y = linha;
+        
+        int ghost_idx = linha * board->width + coluna;
+        board->board[ghost_idx].content = 'M';
+    }
+    
+    return 0;
 }

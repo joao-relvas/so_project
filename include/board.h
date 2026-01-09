@@ -1,12 +1,12 @@
 #ifndef BOARD_H
 #define BOARD_H
 
-#include <pthread.h>
-
 #define MAX_MOVES 20
 #define MAX_LEVELS 20
 #define MAX_FILENAME 256
 #define MAX_GHOSTS 25
+
+#include <pthread.h>
 
 typedef enum {
     REACHED_PORTAL = 1,
@@ -22,10 +22,10 @@ typedef struct {
 } command_t;
 
 typedef struct {
-    int pos_x, pos_y;
-    int alive;
-    int points;
-    int passo;
+    int pos_x, pos_y; //current position
+    int alive; // if is alive
+    int points; // how many points have been collected
+    int passo; // number of plays to wait before starting
     command_t moves[MAX_MOVES];
     int current_move;
     int n_moves;
@@ -33,8 +33,8 @@ typedef struct {
 } pacman_t;
 
 typedef struct {
-    int pos_x, pos_y;
-    int passo;
+    int pos_x, pos_y; //current position
+    int passo; // number of plays to wait before starting
     command_t moves[MAX_MOVES];
     int n_moves;
     int current_move;
@@ -43,47 +43,71 @@ typedef struct {
 } ghost_t;
 
 typedef struct {
-    char content;
-    int has_dot;
-    int has_portal;
+    char content; // stuff like 'P' for pacman 'M' for monster and 'W' for wall
+    int has_dot; // whether there is a dot in this position or not
+    int has_portal; // whether there is a portal in this position or not
+    pthread_mutex_t lock;
+    pthread_mutex_t pos_mutex;
 } board_pos_t;
 
 typedef struct {
-    int width, height;
-    board_pos_t* board;
-    int n_pacmans;
-    pacman_t* pacmans;
-    int n_ghosts;
-    ghost_t* ghosts;
-    char level_name[256];
-    char pacman_file[256];
-    char ghosts_files[MAX_GHOSTS][256];
-    int tempo;
+    int width, height; //dimensions of the board
+    board_pos_t* board; //actual board, most likely a row-major matrix
+    int n_pacmans; //number of pacmans in the board
+    pacman_t* pacmans; // array containing every pacman in the board to iterate through when processing
+    int n_ghosts; //number of ghosts in the board
+    ghost_t* ghosts; // array containing every ghost in the board to iterate through when processing
+    char level_name[256]; //name for the level file to keep track of which will be the next
+    char pacman_file[256]; // file with pacman movements
+    char ghosts_files[MAX_GHOSTS][256]; // files with monster movements
+    int tempo; // Duracao de cada jogada???
+    pthread_rwlock_t state_lock;
     
-    // Thread synchronization - GRANULARIDADE FINA
-    pthread_mutex_t board_mutex;   // Mutex para proteger o board
-    pthread_mutex_t ghost_mutex[MAX_GHOSTS]; // Mutex individual por fantasma
-    pthread_mutex_t pacman_mutex;  // Mutex para o pacman
-    pthread_mutex_t display_mutex; // Mutex para operações de display
-    int game_running;              // Flag para controlar execução das threads
-    int next_level;                // Flag para indicar próximo nível
-    int game_over;                 // Flag para indicar fim de jogo
-    int quicksave_active;          // Flag para impedir duplo quicksave
+    // Game state fields
+    int game_running;
+    int game_over;
+    int next_level;
+    int quicksave_active;
+    int victory;
+    int accumulated_points;
+    
+    // Mutexes for threading
+    pthread_mutex_t game_state_mutex;
+    pthread_mutex_t pacman_mutex;
+    pthread_mutex_t display_mutex;
+    pthread_mutex_t ghost_mutex[MAX_GHOSTS];
 } board_t;
 
-void sleep_ms(int milliseconds);
-
+/*Move pacman/monster in a certain direction on the board must check for boundaries, walls and other monsters
+Maybe do 1 function for pacman and 1 for monsters if required
+Maybe do 1 function for each direction
+*/
 int move_pacman(board_t* board, int pacman_index, command_t* command);
 int move_ghost(board_t* board, int ghost_index, command_t* command);
 
+/*Remove an object (Pacman)*/
 void kill_pacman(board_t* board, int pacman_index);
 
+/*Adds a pacman to the board from a file*/
 int load_pacman(board_t* board, int points);
+
+/*Adds a ghost to the board from a file*/
 int load_ghost(board_t* board);
 
-int load_level(board_t* board, int accumulated_points);
-board_t* load_level_from_file(char* level_path, int accumulated_points);
 
+/*
+Fils the board with the information coming from the file
+*/
+int load_level(board_t* board, int points);
+// Unloads levels loaded by load_level
 void unload_level(board_t * board);
+
+// Load a level from a file and return a new board
+board_t* load_level_from_file(char* level_path, int accumulated_points, const char* data_folder);
+
+// Sleep for a specified number of milliseconds
+void sleep_ms(int milliseconds);
+
+void print_board(board_t* board);
 
 #endif

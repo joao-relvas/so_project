@@ -33,7 +33,14 @@ void sleep_ms(int milliseconds) {
 }
 
 int move_pacman(board_t* board, int pacman_index, command_t* command) {
-    if (pacman_index < 0 || !board->pacmans[pacman_index].alive) {
+    // Validação de inputs
+    if (!board || !command) {
+        return INVALID_MOVE;
+    }
+    if (pacman_index < 0 || pacman_index >= board->n_pacmans) {
+        return INVALID_MOVE;
+    }
+    if (!board->pacmans[pacman_index].alive) {
         return DEAD_PACMAN;
     }
 
@@ -103,6 +110,10 @@ int move_pacman(board_t* board, int pacman_index, command_t* command) {
         return DEAD_PACMAN;
     }
 
+    // Lock das posições antes de modificar
+    pthread_mutex_lock(&board->board[old_index].pos_mutex);
+    pthread_mutex_lock(&board->board[new_index].pos_mutex);
+    
     if (board->board[new_index].has_dot) {
         pac->points++;
         board->board[new_index].has_dot = 0;
@@ -112,6 +123,9 @@ int move_pacman(board_t* board, int pacman_index, command_t* command) {
     pac->pos_x = new_x;
     pac->pos_y = new_y;
     board->board[new_index].content = 'P';
+    
+    pthread_mutex_unlock(&board->board[new_index].pos_mutex);
+    pthread_mutex_unlock(&board->board[old_index].pos_mutex);
 
     return VALID_MOVE;
 }
@@ -212,14 +226,30 @@ int move_ghost_charged(board_t* board, int ghost_index, char direction) {
     int old_index = get_board_index(board, ghost->pos_x, ghost->pos_y);
     int new_index = get_board_index(board, new_x, new_y);
 
+    // Lock das posições antes de modificar
+    pthread_mutex_lock(&board->board[old_index].pos_mutex);
+    pthread_mutex_lock(&board->board[new_index].pos_mutex);
+    
     board->board[old_index].content = ' ';
     ghost->pos_x = new_x;
     ghost->pos_y = new_y;
     board->board[new_index].content = 'M';
+    
+    pthread_mutex_unlock(&board->board[new_index].pos_mutex);
+    pthread_mutex_unlock(&board->board[old_index].pos_mutex);
+    
     return result;
 }
 
 int move_ghost(board_t* board, int ghost_index, command_t* command) {
+    // Validação de inputs
+    if (!board || !command) {
+        return INVALID_MOVE;
+    }
+    if (ghost_index < 0 || ghost_index >= board->n_ghosts) {
+        return INVALID_MOVE;
+    }
+    
     ghost_t* ghost = &board->ghosts[ghost_index];
     int new_x = ghost->pos_x;
     int new_y = ghost->pos_y;
@@ -286,10 +316,18 @@ int move_ghost(board_t* board, int ghost_index, command_t* command) {
         result = find_and_kill_pacman(board, new_x, new_y);
     }
 
+    // Lock das posições antes de modificar
+    pthread_mutex_lock(&board->board[old_index].pos_mutex);
+    pthread_mutex_lock(&board->board[new_index].pos_mutex);
+    
     board->board[old_index].content = ' ';
     ghost->pos_x = new_x;
     ghost->pos_y = new_y;
     board->board[new_index].content = 'M';
+    
+    pthread_mutex_unlock(&board->board[new_index].pos_mutex);
+    pthread_mutex_unlock(&board->board[old_index].pos_mutex);
+    
     return result;
 }
 
@@ -382,7 +420,12 @@ board_t* parse_lvl(char* path);
 int parse_pacman(pacman_t* pac, char* path, int accumulated_points);
 int parse_ghost(ghost_t* ghost, char* path);
 
-board_t* load_level_from_file(char* level_path, int accumulated_points) {
+board_t* load_level_from_file(char* level_path, int accumulated_points, const char* data_folder) {
+    // Validação de inputs
+    if (!level_path || !data_folder) {
+        return NULL;
+    }
+    
     // Parse o arquivo .lvl
     board_t* board = parse_lvl(level_path);
     if (!board) {
@@ -391,12 +434,12 @@ board_t* load_level_from_file(char* level_path, int accumulated_points) {
     
     // Carrega o Pacman se houver arquivo especificado
     if (board->pacman_file[0] != '\0') {
-        // Adiciona "data/" ao path se necessário
-        char pacman_path[512];
+        // Adiciona o data_folder ao path se necessário
+        char pacman_path[1024];
         if (board->pacman_file[0] == '/') {
             snprintf(pacman_path, sizeof(pacman_path), "%s", board->pacman_file);
         } else {
-            snprintf(pacman_path, sizeof(pacman_path), "data/%s", board->pacman_file);
+            snprintf(pacman_path, sizeof(pacman_path), "%s/%s", data_folder, board->pacman_file);
         }
         
         if (parse_pacman(&board->pacmans[0], pacman_path, accumulated_points) < 0) {
@@ -440,11 +483,11 @@ board_t* load_level_from_file(char* level_path, int accumulated_points) {
     
     // Carrega os ghosts
     for (int i = 0; i < board->n_ghosts; i++) {
-        char ghost_path[512];
+        char ghost_path[1024];
         if (board->ghosts_files[i][0] == '/') {
             snprintf(ghost_path, sizeof(ghost_path), "%s", board->ghosts_files[i]);
         } else {
-            snprintf(ghost_path, sizeof(ghost_path), "data/%s", board->ghosts_files[i]);
+            snprintf(ghost_path, sizeof(ghost_path), "%s/%s", data_folder, board->ghosts_files[i]);
         }
         
         if (parse_ghost(&board->ghosts[i], ghost_path) < 0) {
