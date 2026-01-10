@@ -13,49 +13,139 @@
 #include <sys/stat.h>
 #include <signal.h>
 #include <errno.h>
+#include <semaphore.h>
 
+// Pipe de registro onde clientes se conectam
 #define REGISTER_PIPE "/tmp/pacmanist_register"
-#define MAX_SESSIONS 10
+#define MAX_SESSIONS 10  // Máximo de jogos simultâneos
+#define TOP_CLIENTS_FILE "top5_clients.txt"  // Arquivo gerado pelo SIGUSR1
 
+// Variável global para detectar recepção de SIGUSR1
+// volatile sig_atomic_t = tipo seguro para uso em signal handlers
+static volatile sig_atomic_t sigusr1_received = 0;
+
+// Estrutura que representa uma sessão de jogo (um cliente conectado)
+// Cada cliente tem suas próprias threads e estado de jogo
 typedef struct {
-    int active;
-    int session_id;
-    char req_pipe_path[MAX_PIPE_PATH_LENGTH + 1];
-    char notif_pipe_path[MAX_PIPE_PATH_LENGTH + 1];
-    int req_pipe_fd;
-    int notif_pipe_fd;
+    int active;        // 1 se slot está ocupado, 0 se livre
+    int session_id;    // ID único da sessão
+    char req_pipe_path[MAX_PIPE_PATH_LENGTH + 1];   // Pipe para receber comandos
+    char notif_pipe_path[MAX_PIPE_PATH_LENGTH + 1]; // Pipe para enviar updates
+    int req_pipe_fd;   // File descriptor do req_pipe
+    int notif_pipe_fd; // File descriptor do notif_pipe
     
-    board_t board;
-    pthread_t session_thread;
-    pthread_t pacman_thread;
-    pthread_t update_thread;
-    pthread_t* ghost_threads;
+    board_t board;     // Estado do jogo deste cliente
+    // Threads desta sessão
+    pthread_t session_thread;   // Thread principal da sessão
+    pthread_t pacman_thread;    // Thread que processa comandos do cliente
+    pthread_t update_thread;    // Thread que envia updates para cliente
+    pthread_t* ghost_threads;   // Array de threads (uma por fantasma)
     
-    int should_stop;
-    int advance_level;
-    int current_level;
-    pthread_mutex_t session_mutex;
+    int should_stop;   // Flag para parar threads
+    int advance_level; // Flag para avançar nível
+    int current_level; // Nível atual (1, 2, 3, ...)
+    pthread_mutex_t session_mutex;  // Protege estado da sessão
 } session_t;
 
+// Estrutura global do servidor - contém todas as sessões e configurações
 typedef struct {
-    char* levels_dir;
-    int max_games;
-    char* register_pipe_name;
-    session_t sessions[MAX_SESSIONS];
-    pthread_mutex_t sessions_mutex;
-    int running;
+    char* levels_dir;           // Diretório com arquivos .lvl
+    int max_games;              // Máximo de jogos simultâneos (limitado por semáforo)
+    char* register_pipe_name;   // Nome do pipe de registro
+    session_t sessions[MAX_SESSIONS];  // Array de sessões
+    pthread_mutex_t sessions_mutex;    // Protege acesso ao array sessions
+    sem_t available_slots;      // Semáforo: controla quantas sessões podem estar ativas
+    int running;                // 1 se servidor está rodando, 0 para shutdown
 } server_t;
 
 static server_t server;
 
-// Helper functions for reading/writing pipes
+// Signal handler para SIGUSR1 - gera arquivo com top 5 clientes
+// Apenas seta flag (async-signal-safe), processamento real feito depois
+void sigusr1_handler(int signum) {
+    (void)signum;
+    sigusr1_received = 1;
+    // Use write() que é async-signal-safe (não printf!)
+    const char msg[] = "SIGUSR1 handler called!\n";
+    write(STDOUT_FILENO, msg, sizeof(msg) - 1);
+}
+
+// Gera arquivo com top 5 clientes ordenados por pontuação
+// Chamada quando SIGUSR1 é recebido
+void generate_top5_file() {
+    typedef struct {
+        int session_id;
+        int points;
+    } client_score_t;
+    
+    client_score_t scores[MAX_SESSIONS];
+    int count = 0;
+    
+    // Coleta pontuações de todas as sessões ativas
+    // IMPORTANTE: usa locks para acesso seguro
+    pthread_mutex_lock(&server.sessions_mutex);
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        if (server.sessions[i].active) {
+            scores[count].session_id = server.sessions[i].session_id;
+            
+            // Get accumulated points from board
+            pthread_mutex_lock(&server.sessions[i].board.game_state_mutex);
+            scores[count].points = server.sessions[i].board.accumulated_points;
+            pthread_mutex_unlock(&server.sessions[i].board.game_state_mutex);
+            
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&server.sessions_mutex);
+    
+    // Ordena por pontuação (ordem decrescente) usando bubble sort
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            if (scores[j].points > scores[i].points) {
+                client_score_t temp = scores[i];
+                scores[i] = scores[j];
+                scores[j] = temp;
+            }
+        }
+    }
+    
+    // Write to file
+    FILE* f = fopen(TOP_CLIENTS_FILE, "w");
+    if (f) {
+        fprintf(f, "Top 5 Clients by Score\n");
+        fprintf(f, "======================\n\n");
+        
+        int limit = count < 5 ? count : 5;
+        for (int i = 0; i < limit; i++) {
+            fprintf(f, "%d. Client ID: %d - Points: %d\n", 
+                    i + 1, scores[i].session_id, scores[i].points);
+        }
+        
+        fclose(f);
+        printf("Top 5 clients file generated: %s\n", TOP_CLIENTS_FILE);
+    } else {
+        perror("Failed to create top 5 clients file");
+    }
+}
+
+// Helper: lê exatamente 'size' bytes do fd (trata interrupções)
+// Retorna: número de bytes lidos (size em sucesso, <size em EOF/erro)
+// IMPORTANTE: trata EINTR e checa SIGUSR1
 static ssize_t read_exact(int fd, void* buf, size_t size) {
     size_t total = 0;
     while (total < size) {
         ssize_t r = read(fd, (char*)buf + total, size - total);
         if (r <= 0) {
             if (r == 0) return total; // EOF
-            if (errno == EINTR) continue;
+            if (errno == EINTR) {
+                // Interrompido por signal - checa SIGUSR1
+                if (sigusr1_received) {
+                    sigusr1_received = 0;
+                    printf("SIGUSR1 received during read! Generating top 5 clients file...\n");
+                    generate_top5_file();
+                }
+                continue;
+            }
             return r;
         }
         total += r;
@@ -63,6 +153,8 @@ static ssize_t read_exact(int fd, void* buf, size_t size) {
     return total;
 }
 
+// Helper: escreve exatamente 'size' bytes no fd (trata interrupções)
+// Retorna: size em sucesso, <size em erro
 static ssize_t write_exact(int fd, const void* buf, size_t size) {
     size_t total = 0;
     while (total < size) {
@@ -76,10 +168,18 @@ static ssize_t write_exact(int fd, const void* buf, size_t size) {
     return total;
 }
 
-// Thread for sending board updates to client
+// Thread que envia atualizações do board para o cliente periodicamente
+// Serializa board em board_msg_t + dados e envia pelo notif_pipe
+// Para quando should_stop=1
 void* board_update_thread(void* arg) {
     session_t* session = (session_t*)arg;
     board_t* board = &session->board;
+    
+    // Block SIGUSR1 in this thread
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
     
     while (1) {
         pthread_mutex_lock(&session->session_mutex);
@@ -90,9 +190,10 @@ void* board_update_thread(void* arg) {
         if (stop) break;
         if (notif_fd < 0) break;
         
-        // Prepare board message
+        // Prepara mensagem de board
         board_msg_t msg;
         msg.op_code = OP_CODE_BOARD;
+        // Lê estado do board com lock (thread-safe)
         pthread_mutex_lock(&board->game_state_mutex);
         msg.width = board->width;
         msg.height = board->height;
@@ -107,7 +208,8 @@ void* board_update_thread(void* arg) {
             break;
         }
         
-        // Serialize board data with dots and portals
+        // Serializa board data com dots e portais
+        // Converte representação interna para formato de exibição
         char* board_data = malloc(board->width * board->height);
         if (board_data) {
             pthread_rwlock_rdlock(&board->state_lock);
@@ -147,7 +249,8 @@ void* board_update_thread(void* arg) {
     return NULL;
 }
 
-// Thread for processing ghost movements
+// Thread para processar UM fantasma do servidor
+// Similar à versão standalone mas roda no contexto do servidor
 void* ghost_thread(void* arg) {
     typedef struct {
         session_t* session;
@@ -159,7 +262,13 @@ void* ghost_thread(void* arg) {
     int ghost_index = garg->ghost_index;
     board_t* board = &session->board;
     
-    free(garg);
+    // Bloqueia SIGUSR1 nesta thread (só main thread processa)
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+    
+    free(garg);  // Libera argumento alocado
     
     while (1) {
         pthread_mutex_lock(&session->session_mutex);
@@ -205,10 +314,17 @@ void* ghost_thread(void* arg) {
     return NULL;
 }
 
-// Thread for processing Pacman movements from client
+// Thread que processa comandos do cliente (pacman)
+// Lê do req_pipe, executa move_pacman, atualiza estado
 void* pacman_thread(void* arg) {
     session_t* session = (session_t*)arg;
     board_t* board = &session->board;
+    
+    // Bloqueia SIGUSR1 nesta thread
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
     
     while (!session->should_stop) {
         char buffer[2];
@@ -219,20 +335,23 @@ void* pacman_thread(void* arg) {
         
         if (req_fd < 0) break;
         
+        // Lê opcode do comando (bloqueante)
         ssize_t n = read_exact(req_fd, buffer, 1);
         if (n <= 0) {
-            break;
+            break;  // Cliente desconectou
         }
         
         char op_code = buffer[0];
         
         if (op_code == OP_CODE_DISCONNECT) {
+            // Cliente pediu desconexão
             pthread_mutex_lock(&session->session_mutex);
             session->should_stop = 1;
             pthread_mutex_unlock(&session->session_mutex);
             break;
         }
         else if (op_code == OP_CODE_PLAY) {
+            // Comando de movimento
             if (read_exact(req_fd, buffer + 1, 1) != 1) {
                 break;
             }
@@ -249,7 +368,7 @@ void* pacman_thread(void* arg) {
                 cmd.turns = 1;
                 cmd.turns_left = 1;
 
-                // For interactive play, ensure Pacman is immediately responsive
+                // Para jogo interativo: remove delay de passo
                 pacman_t* pac = &board->pacmans[0];
                 pac->waiting = 0;
                 pac->passo = 0;
@@ -258,6 +377,8 @@ void* pacman_thread(void* arg) {
                 int result = move_pacman(board, 0, &cmd);
                 
                 if (result == REACHED_PORTAL) {
+                    // Atingiu portal: marca para avançar nível
+                    pthread_mutex_unlock(&board->pacman_mutex);
                     pthread_mutex_lock(&board->game_state_mutex);
                     board->next_level = 1;
                     board->victory = 1;
@@ -269,6 +390,8 @@ void* pacman_thread(void* arg) {
                     break;
                 }
                 else if (result == DEAD_PACMAN) {
+                    // Morreu: termina sessão
+                    pthread_mutex_unlock(&board->pacman_mutex);
                     pthread_mutex_lock(&board->game_state_mutex);
                     board->game_over = 1;
                     pthread_mutex_unlock(&board->game_state_mutex);
@@ -278,7 +401,7 @@ void* pacman_thread(void* arg) {
                     break;
                 }
                 
-                // Update accumulated points
+                // Atualiza pontos acumulados
                 if (board->n_pacmans > 0) {
                     pthread_mutex_lock(&board->game_state_mutex);
                     board->accumulated_points = board->pacmans[0].points;
@@ -293,11 +416,13 @@ void* pacman_thread(void* arg) {
     return NULL;
 }
 
-// Initialize a board for a session
+// Inicializa board para uma sessão (carrega nível específico)
+// carry_points: pontos acumulados de níveis anteriores
+// Retorna: 0 em sucesso, -1 em erro
 static int init_session_board(session_t* session, const char* levels_dir, int level_idx, int carry_points) {
     board_t* board = &session->board;
     
-    // Initialize mutexes
+    // Inicializa mutexes do board
     pthread_mutex_init(&board->game_state_mutex, NULL);
     pthread_mutex_init(&board->pacman_mutex, NULL);
     pthread_mutex_init(&board->display_mutex, NULL);
@@ -375,18 +500,27 @@ static void cleanup_board(board_t* board) {
     }
 }
 
-// Session manager thread
+// Thread gerenciadora de sessão - roda níveis sequencialmente
+// Cria sub-threads (pacman, ghosts, update) para cada nível
+// Avança níveis quando advance_level=1, termina quando game_over=1
 void* session_thread(void* arg) {
     session_t* session = (session_t*)arg;
+    
+    // Bloqueia SIGUSR1 nesta thread
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
     
     int carry_points = 0;
     session->current_level = session->current_level > 0 ? session->current_level : 1;
 
+    // Loop de níveis: continua até não haver mais .lvl
     while (1) {
         char level_path[512];
         snprintf(level_path, sizeof(level_path), "%s/%d.lvl", server.levels_dir, session->current_level);
         if (access(level_path, F_OK) != 0) {
-            break; // no more levels
+            break; // Não há mais níveis
         }
 
         session->should_stop = 0;
@@ -411,6 +545,13 @@ void* session_thread(void* arg) {
         board_t* board = &session->board;
         session->ghost_threads = malloc(sizeof(pthread_t) * board->n_ghosts);
         
+        if (!session->ghost_threads && board->n_ghosts > 0) {
+            perror("malloc ghost_threads");
+            session->should_stop = 1;
+            cleanup_board(&session->board);
+            break;
+        }
+        
         for (int i = 0; i < board->n_ghosts; i++) {
             typedef struct {
                 session_t* session;
@@ -418,6 +559,10 @@ void* session_thread(void* arg) {
             } ghost_arg_t;
             
             ghost_arg_t* garg = malloc(sizeof(ghost_arg_t));
+            if (!garg) {
+                perror("malloc ghost_arg");
+                continue;
+            }
             garg->session = session;
             garg->ghost_index = i;
             
@@ -480,14 +625,34 @@ void* session_thread(void* arg) {
     session->active = 0;
     pthread_mutex_unlock(&server.sessions_mutex);
     
+    // Release slot for waiting clients
+    sem_post(&server.available_slots);
+    printf("Session %d: Slot released\n", session->session_id);
+    
     printf("Session %d: Terminated\n", session->session_id);
     
     return NULL;
 }
 
-// Accept connections from clients (registration thread)
+// Thread de aceitação de conexões - escuta no register_pipe
+// Para cada cliente: 1) Aguarda slot (semáforo), 2) Cria sessão, 3) Lança session_thread
+// Processa SIGUSR1 para gerar top5_clients.txt
 void* accept_connections(void* arg) {
     (void)arg;
+    
+    // Setup SIGUSR1 handler (apenas nesta thread principal de conexões)
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = sigusr1_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART; // Reinicia syscalls quando possível
+    if (sigaction(SIGUSR1, &sa, NULL) == -1) {
+        perror("sigaction SIGUSR1");
+        return NULL;
+    }
+    
+    printf("SIGUSR1 handler installed (PID: %d)\n", getpid());
+    printf("Send SIGUSR1 with: kill -SIGUSR1 %d\n", getpid());
     
     // Create register pipe
     unlink(server.register_pipe_name);
@@ -499,15 +664,38 @@ void* accept_connections(void* arg) {
     printf("Server listening on %s\n", server.register_pipe_name);
     
     while (server.running) {
+        // Check if SIGUSR1 was received
+        if (sigusr1_received) {
+            sigusr1_received = 0;
+            printf("SIGUSR1 received! Generating top 5 clients file...\n");
+            generate_top5_file();
+        }
+        
         // Open register pipe for reading (blocks until a client connects)
-        int register_fd = open(server.register_pipe_name, O_RDONLY);
+        int register_fd = open(server.register_pipe_name, O_RDONLY | O_NONBLOCK);
         if (register_fd < 0) {
             if (!server.running) break;
+            if (errno == ENXIO) {
+                // No writer yet, sleep and retry
+                usleep(100000); // 100ms
+                continue;
+            }
             perror("open register pipe");
             continue;
         }
         
+        // Set back to blocking mode for reading
+        int flags = fcntl(register_fd, F_GETFL);
+        fcntl(register_fd, F_SETFL, flags & ~O_NONBLOCK);
+        
         while (server.running) {
+            // Check if SIGUSR1 was received
+            if (sigusr1_received) {
+                sigusr1_received = 0;
+                printf("SIGUSR1 received! Generating top 5 clients file...\n");
+                generate_top5_file();
+            }
+            
             // Read connection request
             char op_code;
             ssize_t n = read_exact(register_fd, &op_code, 1);
@@ -541,21 +729,27 @@ void* accept_connections(void* arg) {
             
             printf("Connection request: req=%s, notif=%s\n", req_pipe_path, notif_pipe_path);
             
+            // Wait for available slot (blocks if server is full)
+            printf("Waiting for available slot...\n");
+            sem_wait(&server.available_slots);
+            printf("Slot acquired, processing connection...\n");
+            
             // Find available session slot
             pthread_mutex_lock(&server.sessions_mutex);
             int session_idx = -1;
-            int active_count = 0;
             
             for (int i = 0; i < MAX_SESSIONS; i++) {
-                if (server.sessions[i].active) {
-                    active_count++;
-                } else if (session_idx == -1) {
+                if (!server.sessions[i].active) {
                     session_idx = i;
+                    break;
                 }
             }
             
-            if (active_count >= server.max_games || session_idx == -1) {
+            if (session_idx == -1) {
                 pthread_mutex_unlock(&server.sessions_mutex);
+                
+                // This should not happen, but handle it gracefully
+                sem_post(&server.available_slots);
                 
                 // Send error response
                 int notif_fd = open(notif_pipe_path, O_WRONLY);
@@ -567,7 +761,7 @@ void* accept_connections(void* arg) {
                     close(notif_fd);
                 }
                 
-                fprintf(stderr, "Server full, rejecting connection\n");
+                fprintf(stderr, "No session slot available (internal error)\n");
                 continue;
             }
             
@@ -575,13 +769,24 @@ void* accept_connections(void* arg) {
             session_t* session = &server.sessions[session_idx];
             memset(session, 0, sizeof(session_t));
             
+            // Validar tamanho dos paths
+            if (strlen(req_pipe_path) > MAX_PIPE_PATH_LENGTH || 
+                strlen(notif_pipe_path) > MAX_PIPE_PATH_LENGTH) {
+                fprintf(stderr, "Pipe path too long\n");
+                sem_post(&server.available_slots);
+                pthread_mutex_unlock(&server.sessions_mutex);
+                continue;
+            }
+            
             session->session_id = session_idx;
             session->active = 1;
             session->should_stop = 0;
             session->advance_level = 0;
             session->current_level = 1;
             strncpy(session->req_pipe_path, req_pipe_path, MAX_PIPE_PATH_LENGTH);
+            session->req_pipe_path[MAX_PIPE_PATH_LENGTH] = '\0';
             strncpy(session->notif_pipe_path, notif_pipe_path, MAX_PIPE_PATH_LENGTH);
+            session->notif_pipe_path[MAX_PIPE_PATH_LENGTH] = '\0';
             pthread_mutex_init(&session->session_mutex, NULL);
             
             pthread_mutex_unlock(&server.sessions_mutex);
@@ -635,25 +840,38 @@ void* accept_connections(void* arg) {
     return NULL;
 }
 
+// Função principal do servidor
+// ARGUMENTOS: levels_dir (pasta com .lvl), max_games (limite de sessões), register_pipe (caminho do pipe)
+// Inicializa servidor, cria semáforo, lança thread de aceitação
 int main(int argc, char* argv[]) {
     if (argc != 4) {
         fprintf(stderr, "Usage: %s <levels_dir> <max_games> <register_pipe>\n", argv[0]);
         return 1;
     }
     
-    // Initialize server
+    // Inicializa estrutura global do servidor
     memset(&server, 0, sizeof(server));
     server.levels_dir = argv[1];
     server.max_games = atoi(argv[2]);
     server.register_pipe_name = argv[3];
     server.running = 1;
     
+    // Validação de parâmetros
     if (server.max_games <= 0 || server.max_games > MAX_SESSIONS) {
         fprintf(stderr, "Invalid max_games: %d (must be 1-%d)\n", server.max_games, MAX_SESSIONS);
         return 1;
     }
     
     pthread_mutex_init(&server.sessions_mutex, NULL);
+    
+    // Inicializa semáforo com max_games slots (controla concorrência)
+    // Cada sessão consome um slot, sem_wait bloqueia se cheio
+    if (sem_init(&server.available_slots, 0, server.max_games) != 0) {
+        perror("sem_init");
+        return 1;
+    }
+    
+    printf("Semaphore initialized with %d slots\n", server.max_games);
     
     // Initialize all sessions as inactive
     for (int i = 0; i < MAX_SESSIONS; i++) {
@@ -681,6 +899,7 @@ int main(int argc, char* argv[]) {
     pthread_join(accept_thread, NULL);
     
     // Cleanup
+    sem_destroy(&server.available_slots);
     pthread_mutex_destroy(&server.sessions_mutex);
     
     printf("Server shutdown\n");

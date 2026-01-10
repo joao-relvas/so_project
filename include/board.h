@@ -1,6 +1,7 @@
 #ifndef BOARD_H
 #define BOARD_H
 
+// Limites do jogo - ajustar se precisar mais movimentos/níveis/fantasmas
 #define MAX_MOVES 20
 #define MAX_LEVELS 20
 #define MAX_FILENAME 256
@@ -8,96 +9,106 @@
 
 #include <pthread.h>
 
+// Códigos de retorno das funções de movimento
+// Usados para determinar o que aconteceu após mover pacman/fantasma
 typedef enum {
-    REACHED_PORTAL = 1,
-    VALID_MOVE = 0,
-    INVALID_MOVE = -1,
-    DEAD_PACMAN = -2,
+    REACHED_PORTAL = 1,  // Pacman chegou ao portal (next level)
+    VALID_MOVE = 0,      // Movimento válido (nada especial)
+    INVALID_MOVE = -1,   // Movimento bloqueado (parede/limite)
+    DEAD_PACMAN = -2,    // Pacman foi morto (fantasma colidiu)
 } move_t;
 
+// Estrutura para um comando/movimento
+// command: W/A/S/D (direções), R (random), T (wait), C (charge para fantasma), G (quicksave)
+// turns: quantas jogadas este comando dura (usado com T)
+// turns_left: contador decrescente de turnos restantes
 typedef struct {
     char command;
     int turns;
     int turns_left;
 } command_t;
 
+// Estrutura do Pacman
 typedef struct {
-    int pos_x, pos_y; //current position
-    int alive; // if is alive
-    int points; // how many points have been collected
-    int passo; // number of plays to wait before starting
-    command_t moves[MAX_MOVES];
-    int current_move;
-    int n_moves;
-    int waiting;
+    int pos_x, pos_y;  // Posição atual no tabuleiro (x=coluna, y=linha)
+    int alive;         // 1 se vivo, 0 se morto
+    int points;        // Pontos coletados (dots comidos)
+    int passo;         // Delay inicial antes de começar a se mover
+    command_t moves[MAX_MOVES];  // Array de movimentos predefinidos (ou vazio se manual)
+    int current_move;  // Índice do próximo movimento a executar (cíclico com %)
+    int n_moves;       // Total de movimentos no array (0 = controle manual)
+    int waiting;       // Contador de turnos restantes para esperar
 } pacman_t;
 
+// Estrutura do Fantasma (similar ao Pacman mas com 'charged')
 typedef struct {
-    int pos_x, pos_y; //current position
-    int passo; // number of plays to wait before starting
-    command_t moves[MAX_MOVES];
-    int n_moves;
-    int current_move;
-    int waiting;
-    int charged;
+    int pos_x, pos_y;  // Posição atual
+    int passo;         // Delay inicial
+    command_t moves[MAX_MOVES];  // Movimentos predefinidos
+    int n_moves;       // Total de movimentos
+    int current_move;  // Índice atual (cíclico)
+    int waiting;       // Contador de espera
+    int charged;       // 1 se carregado (movimento especial longo), 0 normal
 } ghost_t;
 
+// Estrutura de uma posição individual do tabuleiro
 typedef struct {
-    char content; // stuff like 'P' for pacman 'M' for monster and 'W' for wall
-    int has_dot; // whether there is a dot in this position or not
-    int has_portal; // whether there is a portal in this position or not
-    pthread_mutex_t lock;
-    pthread_mutex_t pos_mutex;
+    char content;      // 'P'=pacman, 'M'=monster, 'W'=wall, ' '=empty
+    int has_dot;       // 1 se tem ponto para coletar, 0 se já foi comido
+    int has_portal;    // 1 se é o portal de saída do nível
+    pthread_mutex_t lock;       // Mutex para sincronização (legacy)
+    pthread_mutex_t pos_mutex;  // Mutex para proteger esta posição específica
 } board_pos_t;
 
+// Estrutura principal do tabuleiro - contém todo o estado do jogo
 typedef struct {
-    int width, height; //dimensions of the board
-    board_pos_t* board; //actual board, most likely a row-major matrix
-    int n_pacmans; //number of pacmans in the board
-    pacman_t* pacmans; // array containing every pacman in the board to iterate through when processing
-    int n_ghosts; //number of ghosts in the board
-    ghost_t* ghosts; // array containing every ghost in the board to iterate through when processing
-    char level_name[256]; //name for the level file to keep track of which will be the next
-    char pacman_file[256]; // file with pacman movements
-    char ghosts_files[MAX_GHOSTS][256]; // files with monster movements
-    int tempo; // Duracao de cada jogada???
-    pthread_rwlock_t state_lock;
+    int width, height;  // Dimensões do tabuleiro
+    board_pos_t* board; // Array 1D representando matriz (acesso: y*width + x)
+    int n_pacmans;      // Número de pacmans (geralmente 1)
+    pacman_t* pacmans;  // Array dinâmico de pacmans
+    int n_ghosts;       // Número de fantasmas
+    ghost_t* ghosts;    // Array dinâmico de fantasmas
+    char level_name[256];     // Nome do nível (para display)
+    char pacman_file[256];    // Caminho do arquivo .p com movimentos do pacman
+    char ghosts_files[MAX_GHOSTS][256]; // Caminhos dos arquivos .m dos fantasmas
+    int tempo;          // Duração de cada jogada em milissegundos
+    pthread_rwlock_t state_lock;  // RWLock para leitura/escrita do estado global
     
-    // Game state fields
-    int game_running;
-    int game_over;
-    int next_level;
-    int quicksave_active;
-    int victory;
-    int accumulated_points;
+    // Flags de estado do jogo - protegidas por game_state_mutex
+    int game_running;   // 1 se threads devem continuar, 0 para parar
+    int game_over;      // 1 se pacman morreu
+    int next_level;     // 1 se deve avançar para próximo nível
+    int quicksave_active; // 1 se quicksave (fork) foi ativado
+    int victory;        // 1 se atingiu portal (vitória do nível)
+    int accumulated_points;  // Pontos totais acumulados entre níveis
     
-    // Mutexes for threading
-    pthread_mutex_t game_state_mutex;
-    pthread_mutex_t pacman_mutex;
-    pthread_mutex_t display_mutex;
-    pthread_mutex_t ghost_mutex[MAX_GHOSTS];
+    // Mutexes para sincronização entre threads
+    pthread_mutex_t game_state_mutex;  // Protege flags de estado acima
+    pthread_mutex_t pacman_mutex;      // Protege operações no pacman
+    pthread_mutex_t display_mutex;     // Protege desenho na tela
+    pthread_mutex_t ghost_mutex[MAX_GHOSTS]; // Um mutex por fantasma (paralelismo)
 } board_t;
 
-/*Move pacman/monster in a certain direction on the board must check for boundaries, walls and other monsters
-Maybe do 1 function for pacman and 1 for monsters if required
-Maybe do 1 function for each direction
-*/
+// Move o pacman baseado no comando
+// Retorna: VALID_MOVE, INVALID_MOVE, REACHED_PORTAL ou DEAD_PACMAN
+// Lida com colisões, coleta de dots, e atualiza posição com locks
 int move_pacman(board_t* board, int pacman_index, command_t* command);
+
+// Move o fantasma baseado no comando
+// Se charged=1, faz movimento longo até colidir
+// Retorna códigos similares ao move_pacman
 int move_ghost(board_t* board, int ghost_index, command_t* command);
 
-/*Remove an object (Pacman)*/
+// Marca pacman como morto e remove do board
 void kill_pacman(board_t* board, int pacman_index);
 
-/*Adds a pacman to the board from a file*/
+// Carrega pacman inicial com pontos acumulados
 int load_pacman(board_t* board, int points);
 
-/*Adds a ghost to the board from a file*/
+// Carrega fantasma inicial (hardcoded para nível estático)
 int load_ghost(board_t* board);
 
-
-/*
-Fils the board with the information coming from the file
-*/
+// Carrega nível de arquivo .lvl e arquivos .p/.m associados
 int load_level(board_t* board, int points);
 // Unloads levels loaded by load_level
 void unload_level(board_t * board);

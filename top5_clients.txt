@@ -1,0 +1,5 @@
+Top 5 Clients by Score
+======================
+
+1. Client ID: 1 - Points: 4
+2. Client ID: 0 - Points: 0

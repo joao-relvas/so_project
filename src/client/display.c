@@ -5,36 +5,39 @@
 #include <ctype.h>
 
 
+// Inicializa ncurses para o cliente
+// Configura: non-blocking, cores, no-echo, etc.
 int terminal_init() {
     // Initialize ncurses mode
     initscr();
 
-    // Disable line buffering - get characters immediately
+    // Disable line buffering - lê caracteres imediatamente
     cbreak();
 
-    // Don't echo typed characters to the screen
+    // Don't echo caracteres digitados na tela
     noecho();
 
-    // Enable special keys (arrow keys, function keys, etc.)
+    // Enable teclas especiais (setas, F1-F12, etc.)
     keypad(stdscr, TRUE);
 
-    // Make getch() non-blocking (return ERR if no input)
+    // Non-blocking: getch() retorna ERR se sem input (importante para threads!)
     nodelay(stdscr, TRUE);
 
-    // Hide the cursor
+    // Hide cursor (estética)
     curs_set(0);
 
     // Enable color if terminal supports it
     if (has_colors()) {
         start_color();
 
-        // Define color pairs (foreground, background)
+        // Define pares de cores (foreground, background)
+        // Índices 1-7 usados em draw() e draw_board()
         init_pair(1, COLOR_YELLOW, COLOR_BLACK);  // Pacman
         init_pair(2, COLOR_RED, COLOR_BLACK);     // Ghosts
         init_pair(3, COLOR_BLUE, COLOR_BLACK);    // Walls
         init_pair(4, COLOR_WHITE, COLOR_BLACK);   // Points/dots
         init_pair(5, COLOR_GREEN, COLOR_BLACK);   // UI elements
-        init_pair(6, COLOR_MAGENTA, COLOR_BLACK); // Extra
+        init_pair(6, COLOR_MAGENTA, COLOR_BLACK); // Portals
         init_pair(7, COLOR_CYAN, COLOR_BLACK);    // Extra
     }
 
@@ -45,6 +48,8 @@ int terminal_init() {
 }
 
 
+// Desenha board recebido do servidor (estrutura Board da API)
+// Converte caracteres recebidos (X/#=parede, C=pacman, M=ghost, etc.)
 void draw_board_client(Board board) {
     // Clear the screen before redrawing
     clear();
@@ -71,10 +76,11 @@ void draw_board_client(Board board) {
             // Move cursor to position
             move(start_row + y, x);
 
-            // Draw with appropriate color
+            // Desenha com cor apropriada
+            // Mapeia caracteres recebidos para representação visual
             switch (ch) {
-                case 'X': // Wall
-                case '#': // Wall (alternative)
+                case 'X': // Wall (parede)
+                case '#': // Wall (formato alternativo)
                     attron(COLOR_PAIR(3));
                     addch('X');
                     attroff(COLOR_PAIR(3));
@@ -128,11 +134,13 @@ void draw_board_client(Board board) {
     attroff(COLOR_PAIR(5));
 }
 
-// Does exaclty the same as draw board but stores the output in a string instead of printing it
+// Converte board interno para string (serialização)
+// Usado no servidor para enviar board ao cliente
+// RETORNA: string alocada (caller deve dar free)
 char* get_board_displayed(board_t* board) {
-    size_t buffer_size = (board->width  * board->height) + 1;
+    size_t buffer_size = (board->width  * board->height) + 1;  // +1 para \0
     char* output = malloc(buffer_size);
-    size_t pos = 0;
+    size_t pos = 0;  // Posição atual no buffer de output
     for (int y = 0; y < board->height; y++) {
         for (int x = 0; x < board->width; x++) {
             int index = y * board->width + x;
@@ -293,16 +301,18 @@ void refresh_screen() {
     refresh();
 }
 
+// Lê input do usuário (non-blocking devido a nodelay(TRUE))
+// Retorna: 'W'/'A'/'S'/'D'/'Q'/'G' em maiúsculas, -1 se sem input
 char get_input() {
     // Get a character from the keyboard
     int ch = getch();
 
-    // getch() returns ERR if no input is available
+    // getch() retorna ERR (-1) se sem input (non-blocking)
     if (ch == ERR) {
-        return -1; // No input (use -1 instead of '\0')
+        return -1; // No input (usa -1 em vez de '\0')
     }
 
-    // Convert to uppercase for comparison
+    // Converte para maiúscula para padronização
     char upper_ch = toupper((char)ch);
 
     switch (upper_ch) {
@@ -324,6 +334,8 @@ void terminal_cleanup() {
     endwin();
 }
 
+// Define timeout para getch() em milissegundos
+// 0 = non-blocking, -1 = blocking infinito, >0 = timeout
 void set_timeout(int timeout_ms) {
     timeout(timeout_ms);
 }

@@ -7,37 +7,44 @@
 #include <unistd.h>
 #include <signal.h>
 
+// Flag global para controlar loop principal
 static volatile int running = 1;
+
+// Mutex e board global para compartilhar entre threads
 static pthread_mutex_t board_mutex = PTHREAD_MUTEX_INITIALIZER;
 static Board current_board = {0};
 
+// Signal handler para Ctrl+C (SIGINT) e SIGTERM
+// Seta flag para terminar gracefully
 void signal_handler(int sig) {
     (void)sig;
     running = 0;
 }
 
-// Thread to receive board updates from server
+// Thread que recebe atualizações do servidor continuamente
+// Atualiza current_board e desenha na tela
 void* receive_updates_thread(void* arg) {
     (void)arg;
     
     while (running) {
+        // Bloqueante: aguarda atualização do servidor
         Board board = receive_board_update();
         
         if (board.data == NULL) {
-            // Connection lost or error
+            // Conexão perdida ou erro
             running = 0;
             break;
         }
         
-        // Update current board
+        // Atualiza board global (thread-safe com mutex)
         pthread_mutex_lock(&board_mutex);
         
-        // Free old board data
+        // Libera board antigo
         if (current_board.data) {
             free(current_board.data);
         }
         
-        current_board = board;
+        current_board = board;  // Copia estrutura
         pthread_mutex_unlock(&board_mutex);
         
         // Draw the board
@@ -52,6 +59,8 @@ void* receive_updates_thread(void* arg) {
     return NULL;
 }
 
+// Função principal do cliente
+// ARGUMENTOS: client_id, register_pipe, pacman_file (não usado)
 int main(int argc, char* argv[]) {
     if (argc != 4) {
         fprintf(stderr, "Usage: %s <client_id> <register_pipe> <pacman_file>\n", argv[0]);
@@ -63,13 +72,13 @@ int main(int argc, char* argv[]) {
     char* register_pipe = argv[2];
     char* pacman_file = argv[3];
     
-    (void)pacman_file; // Not used in this simplified version
+    (void)pacman_file; // Não usado nesta versão simplificada
     
-    // Setup signal handlers
+    // Setup signal handlers para shutdown graceful
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
     
-    // Create pipe paths
+    // Cria paths dos pipes com base no client_id
     char req_pipe_path[256];
     char notif_pipe_path[256];
     snprintf(req_pipe_path, sizeof(req_pipe_path), "/tmp/%s_req", client_id);
@@ -102,13 +111,14 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     
-    // Main input loop
-    set_timeout(50); // Non-blocking input with 50ms timeout
+    // Loop principal de input
+    // Usa set_timeout para non-blocking (50ms)
+    set_timeout(50); // Non-blocking input com 50ms timeout
     
     while (running) {
         char input = get_input();
         
-        // Skip -1 (no input available)
+        // -1 = sem input disponível (não \0 como antes)
         if (input == -1) {
             usleep(10000); // 10ms sleep to avoid busy-wait
             
